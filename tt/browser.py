@@ -12,7 +12,7 @@ import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PROFILE = os.path.join(HERE, "profile")
+PROFILE = os.environ.get("PROFILE_DIR") or os.path.join(HERE, "profile")
 PORT = 9333
 PID_FILE = os.path.join(HERE, ".chrome.pid")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"

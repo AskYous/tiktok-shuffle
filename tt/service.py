@@ -26,7 +26,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PORT = int(os.environ.get("TT_PORT", "8000"))
 CDP_PORT = 9333
-PLAYLIST = os.path.join(HERE, "playlist.json")
+DATA_DIR = os.environ.get("DATA_DIR") or HERE
+PLAYLIST = os.path.join(DATA_DIR, "playlist.json")
 COLLECTION_FILE = os.path.join(HERE, "collection.url")
 CACHE_LIMIT = 3
 
@@ -36,7 +37,11 @@ class Stale(Exception):
 
 
 def connect():
-    info = json.load(urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json/version", timeout=3))
+    try:
+        info = json.load(urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json/version", timeout=3))
+    except Exception:
+        start_chrome()
+        info = json.load(urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json/version", timeout=10))
     b = Browser.__new__(Browser)
     b.port = CDP_PORT
     b.next_id = 1
@@ -44,6 +49,14 @@ def connect():
     b.events = []
     b.ws = WS(info["webSocketDebuggerUrl"], timeout=120)
     return b
+
+
+def start_chrome():
+    """Launch Chrome ourselves when nothing is listening (the container case)."""
+    profile = os.environ.get("PROFILE_DIR") or os.path.join(DATA_DIR, "profile")
+    headless = os.environ.get("HEADLESS", "1") != "0"
+    os.makedirs(profile, exist_ok=True)
+    Browser(profile, port=CDP_PORT, headless=headless)
 
 
 class Service:

@@ -12,7 +12,7 @@ import subprocess
 import time
 import urllib.request
 
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+CHROME = os.environ.get("CHROME_BIN", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
 
 class WS:
@@ -96,6 +96,8 @@ class Browser:
         ]
         if headless:
             args.append("--headless=new")
+        if os.environ.get("CHROME_NO_SANDBOX") == "1":
+            args += ["--no-sandbox", "--disable-dev-shm-usage"]
         if extra_args:
             args += extra_args
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

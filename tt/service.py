@@ -460,6 +460,18 @@ img{width:420px;height:420px;object-fit:contain;background:#fff;border-radius:12
             return
         return super().do_GET()
 
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/login/import":
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                return self._json(lambda: SVC.import_cookies(payload.get("cookies") or []))
+            except Exception as exc:
+                return self._json(lambda: {"error": str(exc)[:300]})
+        self.send_response(404)
+        self.end_headers()
+
     def _json(self, fn):
         try:
             data = fn()

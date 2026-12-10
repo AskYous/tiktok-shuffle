@@ -81,6 +81,8 @@
   <div id="spinner"></div>
   <div id="bar" class="hidden">
     <button id="shuffle">⇄ Shuffle</button>
+    <button id="play" title="play/pause">⏸</button>
+    <button id="mute" title="mute">🔇</button>
     <button id="prev">‹</button>
     <button id="next">›</button>
     <select id="coll" title="collection"></select>
@@ -209,6 +211,27 @@
     if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
     if (e.key === 'm') setMuted(!muted);
   });
+
+  const playBtn = $('play'), muteBtn = $('mute');
+  const syncControls = () => {
+    playBtn.textContent = video.paused ? '▶' : '⏸';
+    muteBtn.textContent = video.muted ? '🔇' : '🔊';
+  };
+  ['play', 'pause', 'volumechange', 'loadedmetadata'].forEach((ev) =>
+    video.addEventListener(ev, syncControls)
+  );
+  playBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (video.paused) video.play().catch(() => {}); else video.pause();
+    syncControls();
+    showBar();
+  };
+  muteBtn.onclick = (e) => {
+    e.stopPropagation();
+    setMuted(!video.muted);
+    syncControls();
+    showBar();
+  };
 
   const scrub = $('scrub');
   let dragging = false;

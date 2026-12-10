@@ -201,11 +201,13 @@ class Service:
             # Click "Use QR code" with a real mouse event; a script click does not always work.
             for _ in range(8):
                 box = self.browser.eval(self.sess, """(() => {
-                  const el = [...document.querySelectorAll('div, a, button, span')]
-                    .find(e => /use qr code/i.test((e.textContent || '').trim()));
-                  if (!el) return '';
-                  const r = el.getBoundingClientRect();
-                  if (!r.width) return '';
+                  const cands = [...document.querySelectorAll('div, a, button, span')]
+                    .filter(e => /^use qr code$/i.test((e.textContent || '').trim()))
+                    .map(e => ({ r: e.getBoundingClientRect() }))
+                    .filter(x => x.r.width > 0);
+                  if (!cands.length) return '';
+                  cands.sort((a, b) => a.r.width * a.r.height - b.r.width * b.r.height);
+                  const r = cands[0].r;
                   return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
                 })()""", timeout=20)
                 if box:

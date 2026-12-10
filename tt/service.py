@@ -31,6 +31,7 @@ DATA_DIR = os.environ.get("DATA_DIR") or HERE
 PLAYLIST = os.path.join(DATA_DIR, "playlist.json")
 COLLECTION_FILE = os.environ.get("COLLECTION_FILE") or os.path.join(DATA_DIR, "collection.url")
 COLLECTIONS_FILE = os.path.join(DATA_DIR, "collections.json")
+PLAY_LOG = os.path.join(DATA_DIR, "plays.log")
 CACHE_LIMIT = 3
 
 
@@ -482,10 +483,36 @@ class Service:
             shot = self.browser.call("Page.captureScreenshot", {"format": "png"}, session=self.sess, timeout=30)
             return base64.b64decode(shot["data"]), info
 
+    def log_event(self, entry):
+        entry = dict(entry)
+        entry["ts"] = int(time.time())
+        try:
+            with open(PLAY_LOG, "a") as fh:
+                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
+    def recent_events(self, limit=80):
+        try:
+            with open(PLAY_LOG) as fh:
+                lines = fh.readlines()[-limit:]
+        except Exception:
+            return []
+        out = []
+        for line in lines:
+            try:
+                out.append(json.loads(line))
+            except Exception:
+                pass
+        return out
+
     # ---------- video bytes ----------
     def video(self, vid):
+        started = time.time()
         if vid in self.cache:
             self.cache.move_to_end(vid)
+            self.log_event({"kind": "fetch", "id": vid, "cached": True,
+                            "ms": int((time.time() - started) * 1000), "bytes": len(self.cache[vid])})
             return self.cache[vid]
 
         playlist = self.load_playlist()
@@ -506,6 +533,8 @@ class Service:
                 if not item:
                     raise KeyError(vid)
                 data = self._fetch_media(item["url"])
+        self.log_event({"kind": "fetch", "id": vid, "cached": False,
+                        "ms": int((time.time() - started) * 1000), "bytes": len(data)})
         self.cache[vid] = data
         while len(self.cache) > CACHE_LIMIT:
             self.cache.popitem(last=False)
@@ -634,6 +663,27 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(lambda: SVC.import_cookies(payload.get("cookies") or []))
             except Exception as exc:
                 return self._json(lambda: {"error": str(exc)[:300]})
+        if path == "/event":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+
+            def rec():
+                entry = {k: (v[0] if isinstance(v, list) else v) for k, v in q.items()}
+                if "ms" in entry:
+                    try:
+                        entry["ms"] = int(entry["ms"])
+                    except Exception:
+                        pass
+                SVC.log_event(dict(entry, kind="player"))
+                return {"ok": True}
+
+            return self._json(rec)
+        if path == "/events":
+            q = urllib.parse.urlparse(self.path).query
+            limit = 80
+            for part in q.split("&"):
+                if part.startswith("n="):
+                    limit = min(500, int(part[2:] or 80))
+            return self._json(lambda: {"events": SVC.recent_events(limit)})
         if path == "/page":
             return self._json(lambda: SVC.page_text())
         if path == "/login/reset":
@@ -699,6 +749,16 @@ img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;bac
                 return {"selected": url}
 
             return self._json(select)
+        if path == "/event":
+            length = int(self.headers.get("Content-Length") or 0)
+
+            def record():
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                payload.pop("kind", None)
+                SVC.log_event(dict(payload, kind="player"))
+                return {"ok": True}
+
+            return self._json(record)
         if path == "/click":
             length = int(self.headers.get("Content-Length") or 0)
             payload = json.loads(self.rfile.read(length) or b"{}")

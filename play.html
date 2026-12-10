@@ -104,6 +104,14 @@
   const video = $('v'), bar = $('bar'), spinner = $('spinner'), progress = $('progress').firstElementChild;
   video.muted = true;
   let items = [], order = [], pos = 0, muted = true, barTimer = null, toastTimer = null;
+  let loadStartedAt = 0, loadLoggedFor = null;
+
+  const logEvent = (payload) => {
+    try {
+      const q = new URLSearchParams(payload).toString();
+      fetch('/event?' + q, { cache: 'no-store', keepalive: true }).catch(() => {});
+    } catch (e) {}
+  };
 
   const shuffle = (arr) => {
     const a = arr.slice();
@@ -148,6 +156,8 @@
     $('counter').textContent = `${pos + 1}/${order.length}`;
     $('meta').textContent = items.byId[item] ? (items.byId[item].desc || '') : '';
     spinner.style.display = 'block';
+    loadStartedAt = Date.now();
+    loadLoggedFor = null;
     video.src = '/v/' + item;
     video.load();
     const p = video.play();
@@ -163,8 +173,14 @@
   video.addEventListener('playing', () => {
     spinner.style.display = 'none';
     if (!video.muted) $('tap').classList.remove('show');
+    if (loadLoggedFor !== order[pos]) {
+      loadLoggedFor = order[pos];
+      logEvent({ event: 'loaded', id: order[pos], ms: Date.now() - loadStartedAt });
+    }
   });
   video.addEventListener('error', () => {
+    logEvent({ event: 'error', id: order[pos], code: video.error && video.error.code,
+               ms: Date.now() - loadStartedAt, src: video.currentSrc.slice(-40) });
     spinner.style.display = 'none';
     toast('Skipping unavailable video', 900);
     setTimeout(next, 700);
@@ -172,7 +188,10 @@
   video.addEventListener('timeupdate', () => {
     if (video.duration) progress.style.width = `${(video.currentTime / video.duration) * 100}%`;
   });
-  video.addEventListener('ended', next);
+  video.addEventListener('ended', () => {
+    logEvent({ event: 'ended', id: order[pos], dur: Math.round(video.duration || 0) });
+    next();
+  });
 
   // pointer: swipe up/down anywhere, tap = play/pause, first tap also enables sound
   let sx = 0, sy = 0, t0 = 0, moved = false;

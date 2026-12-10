@@ -1,0 +1,7 @@
+{"event": "test", "id": "x", "kind": "player", "ts": 1796930318}
+{"event": "probe", "id": "p1", "kind": "player", "ts": 1796930328}
+{"event": "loaded", "id": "7591666099813453069", "ms": 37107, "readyState": 0, "kind": "player", "ts": 1796930560}
+{"event": "probe2", "id": "p2", "kind": "player", "ts": 1796930560}
+{"event": "error", "id": "7416835345083370782", "code": 4, "ms": 265370, "src": "ot3.opentunnel.xyz/v/7416835345083370782", "kind": "player", "ts": 1796930560}
+{"event": "probe3", "id": "p3", "ms": 5, "kind": "player", "ts": 1796930836}
+{"event": "loaded", "id": "7322117755325484295", "ms": 83538, "kind": "player", "ts": 1796930855}

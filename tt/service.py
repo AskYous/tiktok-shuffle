@@ -73,6 +73,7 @@ class Service:
         self.lock = threading.Lock()
         self.cache = OrderedDict()
         self.playlist = None
+        self.sync_state = {"running": False, "error": None, "videos": 0}
         self.tab = None
         self.sess = None
         self.browser = None
@@ -110,6 +111,23 @@ class Service:
     def sync(self):
         with self.lock:
             return self._sync_inner()
+
+    def sync_async(self):
+        if self.sync_state["running"]:
+            return {"started": False, **self.sync_state}
+
+        def run():
+            self.sync_state.update(running=True, error=None)
+            try:
+                res = self.sync()
+                self.sync_state.update(videos=res.get("videos", 0))
+            except Exception as exc:
+                self.sync_state.update(error=str(exc)[:300])
+            finally:
+                self.sync_state["running"] = False
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"started": True}
 
     def _sync_inner(self):
         url = os.environ.get("COLLECTION_URL", "").strip()
@@ -384,7 +402,9 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
         if path == "/sync":
-            return self._json(lambda: SVC.sync())
+            return self._json(lambda: SVC.sync_async())
+        if path == "/sync/status":
+            return self._json(lambda: dict(SVC.sync_state, videos=len((SVC.playlist or {}).get("items", [])) if SVC.playlist else SVC.sync_state["videos"]))
         if path == "/playlist.json":
             return self._json(lambda: SVC.load_playlist())
         if path.startswith("/v/"):

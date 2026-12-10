@@ -10,6 +10,7 @@ into a video fetcher, so the player can use a plain <video> element:
 Run: python3 tt/service.py [port]
 """
 import base64
+import subprocess
 import json
 import os
 import sys
@@ -56,6 +57,14 @@ def start_chrome():
     profile = os.environ.get("PROFILE_DIR") or os.path.join(DATA_DIR, "profile")
     headless = os.environ.get("HEADLESS", "1") != "0"
     os.makedirs(profile, exist_ok=True)
+    # A previous container may have died holding the profile lock; clear the leftovers.
+    subprocess.run(["pkill", "-f", "chromium"], check=False)
+    time.sleep(1)
+    for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        try:
+            os.remove(os.path.join(profile, name))
+        except OSError:
+            pass
     Browser(profile, port=CDP_PORT, headless=headless)
 
 

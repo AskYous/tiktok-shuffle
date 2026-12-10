@@ -93,6 +93,8 @@ class Browser:
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-timer-throttling",
+            "--disable-blink-features=AutomationControlled",
+            f"--user-agent={os.environ.get('CHROME_UA', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36')}",
         ]
         if headless:
             args.append("--headless=new")

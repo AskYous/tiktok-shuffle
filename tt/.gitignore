@@ -1,0 +1,6 @@
+profile/
+service.log
+.chrome.pid
+playlist.json
+collection.url
+__pycache__/

@@ -1,0 +1,321 @@
+"""Local TikTok shuffle service.
+
+Serves the repo over HTTP and turns the logged-in Chrome (see tt/browser.py)
+into a video fetcher, so the player can use a plain <video> element:
+
+  GET /sync            re-read the collection in tt/collection.url -> tt/playlist.json
+  GET /playlist.json   the playlist (ids + metadata)
+  GET /v/<videoId>     the video bytes (cached in RAM, last few videos)
+
+Run: python3 tt/service.py [port]
+"""
+import base64
+import json
+import os
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from collections import OrderedDict
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+from cdp import Browser, WS
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+PORT = int(os.environ.get("TT_PORT", "8000"))
+CDP_PORT = 9333
+PLAYLIST = os.path.join(HERE, "playlist.json")
+COLLECTION_FILE = os.path.join(HERE, "collection.url")
+CACHE_LIMIT = 3
+
+
+class Stale(Exception):
+    """Raised when the signed video URL is no longer accepted (expired or blocked)."""
+
+
+def connect():
+    info = json.load(urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json/version", timeout=3))
+    b = Browser.__new__(Browser)
+    b.port = CDP_PORT
+    b.next_id = 1
+    b.proc = None
+    b.events = []
+    b.ws = WS(info["webSocketDebuggerUrl"], timeout=120)
+    return b
+
+
+class Service:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cache = OrderedDict()
+        self.playlist = None
+        self.tab = None
+        self.sess = None
+        self.browser = None
+
+    # ---------- chrome plumbing ----------
+    def tab_session(self, url=None):
+        if not self.browser:
+            self.browser = connect()
+        if url:
+            self.browser.call("Target.navigateToURL" if False else "Page.navigate", {"url": url},
+                              session=self.sess or self._new_tab(url))
+            return self.sess
+        return self.sess
+
+    def _new_tab(self, url="about:blank"):
+        if not self.browser:
+            self.browser = connect()
+        tid, sess = self.browser.new_tab(url)
+        self.tab, self.sess = tid, sess
+        self.browser.call("Network.enable", {}, session=sess, timeout=20)
+        self.browser.call("Page.enable", {}, session=sess, timeout=20)
+        return sess
+
+    def _pump(self, seconds=0.2):
+        self.browser.call("Runtime.evaluate", {"expression": "1"}, session=self.sess, timeout=20)
+        time.sleep(seconds)
+
+    def _navigate(self, url, settle=3.0):
+        self.browser.call("Page.navigate", {"url": url}, session=self.sess, timeout=30)
+        end = time.time() + settle
+        while time.time() < end:
+            self._pump(0.3)
+
+    # ---------- collection scrape ----------
+    def sync(self):
+        with self.lock:
+            return self._sync_inner()
+
+    def _sync_inner(self):
+        url = os.environ.get("COLLECTION_URL", "").strip()
+        if not url:
+            url = open(COLLECTION_FILE).read().strip()
+        if True:
+            if not self.sess:
+                self._new_tab("about:blank")
+            self.browser.events.clear()
+            self._navigate(url, settle=4)
+
+            signed = None
+            for ev in self.browser.events:
+                if ev.get("method") == "Network.requestWillBeSent":
+                    u = ev["params"]["request"]["url"]
+                    if "/api/collection/item_list/" in u:
+                        signed = u
+            if not signed:
+                self._pump(2)
+                for ev in self.browser.events:
+                    if ev.get("method") == "Network.requestWillBeSent":
+                        u = ev["params"]["request"]["url"]
+                        if "/api/collection/item_list/" in u:
+                            signed = u
+            if not signed:
+                raise RuntimeError("could not capture the collection API request (is the collection URL right and logged in?)")
+
+            items = {}
+            cursor = "0"
+            for _ in range(30):
+                js = f"""(async () => {{
+                  const u = new URL({json.dumps(signed)});
+                  u.searchParams.set('cursor', {json.dumps(cursor)});
+                  u.searchParams.set('count', '30');
+                  const r = await fetch(u.toString(), {{ credentials: 'include' }});
+                  if (!(r.headers.get('content-type') || '').includes('json')) return JSON.stringify({{ error: r.status }});
+                  const j = await r.json();
+                  return JSON.stringify({{ items: (j.itemList || []).map(it => ({{
+                      id: it.id,
+                      url: it.video && it.video.playAddr,
+                      dur: it.video && it.video.duration,
+                      author: it.author && it.author.uniqueId,
+                      desc: (it.desc || '').slice(0, 140)
+                    }})), hasMore: !!j.hasMore, cursor: String(j.cursor) }});
+                }})()"""
+                raw = self.browser.eval(self.sess, js, await_promise=True, timeout=60)
+                data = json.loads(raw)
+                if data.get("error"):
+                    raise RuntimeError(f"collection API said {data['error']}")
+                for it in data["items"]:
+                    if it.get("url"):
+                        items[it["id"]] = it
+                if not data.get("hasMore"):
+                    break
+                cursor = data["cursor"]
+
+            playlist = {
+                "collection": url,
+                "name": url.rstrip("/").split("/")[-1],
+                "updated": int(time.time()),
+                "items": list(items.values()),
+            }
+            with open(PLAYLIST, "w") as fh:
+                json.dump(playlist, fh)
+            self.playlist = playlist
+            return {"videos": len(playlist["items"]), "name": playlist["name"]}
+
+    def load_playlist(self):
+        if self.playlist is None:
+            with open(PLAYLIST) as fh:
+                self.playlist = json.load(fh)
+        return self.playlist
+
+    # ---------- video bytes ----------
+    def video(self, vid):
+        if vid in self.cache:
+            self.cache.move_to_end(vid)
+            return self.cache[vid]
+
+        playlist = self.load_playlist()
+        item = next((i for i in playlist["items"] if i["id"] == vid), None)
+        if not item:
+            raise KeyError(vid)
+
+        with self.lock:
+            if not self.sess:
+                self._new_tab("about:blank")
+            try:
+                data = self._fetch_media(item["url"])
+            except Stale:
+                # playAddr signatures expire after a few hours; refresh the collection and retry.
+                self.sync_locked()
+                playlist = self.load_playlist()
+                item = next((i for i in playlist["items"] if i["id"] == vid), None)
+                if not item:
+                    raise KeyError(vid)
+                data = self._fetch_media(item["url"])
+        self.cache[vid] = data
+        while len(self.cache) > CACHE_LIMIT:
+            self.cache.popitem(last=False)
+        return data
+
+    def sync_locked(self):
+        """sync() without re-taking the lock (caller already holds it)."""
+        return self._sync_inner()
+
+    def _fetch_media(self, media_url, timeout=40):
+        b = self.browser
+        b.events.clear()
+        b.call("Fetch.enable", {"patterns": [
+            {"urlPattern": "*", "requestStage": "Request"},
+            {"urlPattern": "*", "requestStage": "Response"},
+        ]}, session=self.sess, timeout=20)
+        try:
+            b.eval(self.sess, f"""(() => {{
+              let v = document.getElementById('__tt_probe');
+              if (!v) {{ v = document.createElement('video'); v.id = '__tt_probe'; v.muted = true; v.preload = 'auto'; document.body.appendChild(v); }}
+              v.src = {json.dumps(media_url)}; v.load(); return 1;
+            }})()""", timeout=30)
+
+            handled = set()
+            end = time.time() + timeout
+            while time.time() < end:
+                self._pump(0.15)
+                for ev in list(b.events):
+                    if ev.get("method") != "Fetch.requestPaused":
+                        continue
+                    p = ev["params"]
+                    rid = p["requestId"]
+                    if p.get("responseStatusCode") is None:
+                        if rid in handled:
+                            continue
+                        handled.add(rid)
+                        headers = [{"name": k, "value": v} for k, v in
+                                   p.get("request", {}).get("headers", {}).items()
+                                   if k.lower() not in ("range", "if-range", "if-none-match")]
+                        b.call("Fetch.continueRequest", {"requestId": rid, "headers": headers},
+                               session=self.sess, timeout=20)
+                    else:
+                        if p["responseStatusCode"] >= 400:
+                            b.call("Fetch.failRequest", {"requestId": rid, "errorReason": "Aborted"},
+                                   session=self.sess, timeout=20)
+                            raise Stale(f"media returned {p['responseStatusCode']}")
+                        body = b.call("Fetch.getResponseBody", {"requestId": rid}, session=self.sess, timeout=120)
+                        raw = base64.b64decode(body["body"]) if body.get("base64Encoded") else body["body"].encode()
+                        if len(raw) > 1000:
+                            b.call("Fetch.failRequest", {"requestId": rid, "errorReason": "Aborted"},
+                                   session=self.sess, timeout=20)
+                            return raw
+            raise RuntimeError("video fetch timed out")
+        finally:
+            b.call("Fetch.disable", {}, session=self.sess, timeout=20)
+
+
+SVC = Service()
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=ROOT, **kw)
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/sync":
+            return self._json(lambda: SVC.sync())
+        if path == "/playlist.json":
+            return self._json(lambda: SVC.load_playlist())
+        if path.startswith("/v/"):
+            return self._video(path[3:])
+        if path.startswith("/warm/"):
+            vid = path[6:]
+
+            def warm():
+                SVC.video(vid)
+                return {"ok": True, "id": vid}
+
+            return self._json(warm)
+        if path == "/health":
+            return self._json(lambda: {"ok": True, "cached": list(SVC.cache)})
+        return super().do_GET()
+
+    def _json(self, fn):
+        try:
+            data = fn()
+            body = json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+        except Exception as exc:
+            body = json.dumps({"error": str(exc)[:400]}).encode()
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    def _video(self, vid):
+        try:
+            data = SVC.video(vid)
+        except Exception as exc:
+            body = json.dumps({"error": str(exc)[:400]}).encode()
+            self.send_response(502)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Accept-Ranges", "none")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def main():
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
+    print(f"serving {ROOT} on http://127.0.0.1:{port} (chrome cdp {CDP_PORT})")
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

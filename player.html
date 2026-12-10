@@ -8,19 +8,34 @@
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: -apple-system, system-ui, sans-serif; }
-  body { display: flex; flex-direction: column; align-items: center; }
+  body { overflow: hidden; }
   header {
-    width: 100%; padding: 8px 12px; display: flex; gap: 8px; align-items: center;
-    background: #111; border-bottom: 1px solid #222; position: sticky; top: 0; z-index: 10;
+    position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+    padding: calc(8px + env(safe-area-inset-top)) 12px 8px; display: flex; gap: 8px; align-items: center;
+    background: rgba(17, 17, 17, 0.88); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    border-bottom: 1px solid #222;
+    transition: transform 0.25s ease, opacity 0.25s ease;
   }
+  header.hidden { transform: translateY(-100%); opacity: 0; pointer-events: none; }
   header button {
     flex: 0 0 auto; padding: 8px 12px; background: #fe2c55; color: #fff;
     border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 14px;
   }
   header .meta { font-size: 12px; opacity: 0.75; margin-left: auto; }
-  #stage { flex: 1; width: 100%; display: flex; justify-content: center; padding: 8px; }
-  iframe { width: 325px; max-width: 100%; height: 740px; max-height: 85vh; border: 0; border-radius: 8px; background: #000; }
-  .empty { padding: 32px; text-align: center; max-width: 480px; }
+  #stage { position: fixed; inset: 0; overflow: hidden; display: flex; justify-content: center; align-items: center; }
+  /* TikTok's embed is hard-capped at 325x578, so filling the screen means scaling it up. */
+  iframe { position: absolute; top: 50%; left: 50%; transform-origin: center; border: 0; background: #000; transition: opacity 0.12s ease; }
+  iframe.fade { opacity: 0.35; }
+  /* Swipe surface: only the bottom third, so the player's own buttons stay tappable above it. */
+  #gesture { position: absolute; left: 0; right: 0; bottom: 0; height: 38%; z-index: 5; touch-action: none; }
+  #gesture.hidden { display: none; }
+  .hint {
+    position: absolute; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    z-index: 6; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase;
+    color: #fff; opacity: 0; transition: opacity 0.4s ease; pointer-events: none; text-shadow: 0 1px 6px #000;
+  }
+  .hint.show { opacity: 0.75; }
+  .empty { padding: 32px; text-align: center; max-width: 480px; max-height: 100dvh; overflow-y: auto; }
   .empty code { background: #222; padding: 2px 6px; border-radius: 4px; word-break: break-all; }
   input[type="text"] {
     width: 100%; padding: 10px; margin-top: 12px;
@@ -50,6 +65,8 @@
     <p>Or paste a full shuffle URL here:</p>
     <input id="paste" type="text" placeholder="paste URL with #ids here" />
   </div>
+  <div id="gesture" class="hidden"></div>
+  <div class="hint" id="hint">swipe up for next</div>
 </main>
 <script>
 (function () {
@@ -81,10 +98,33 @@
     timer = setTimeout(() => $('next').click(), secs * 1000);
   }
 
+  function fitFrame() {
+    const f = stage.querySelector('iframe');
+    if (!f) return;
+    const W = 325, H = (W * 16) / 9;
+    f.style.width = W + 'px';
+    f.style.height = H + 'px';
+    // Fit the 9:16 embed inside the viewport: fills width on a phone, fills height on desktop, never crops the side buttons.
+    const s = Math.min(innerWidth / W, innerHeight / H);
+    f.style.transform = `translate(-50%, -50%) scale(${s})`;
+  }
+  window.addEventListener('resize', fitFrame);
+
+  let interacted = false;
+  function sendCmd(win, type) {
+    try { win.postMessage({ type, 'x-tiktok-player': true }, 'https://www.tiktok.com'); } catch (e) {}
+  }
+  function unmuteLater(f) {
+    // player/v1 always starts muted. Auto-unmuting is a trap: without a gesture the browser pauses
+    // playback instead, so sound is only requested when the person actually taps (see the tap handler).
+    void f;
+  }
+
   function render() {
     clearTimer();
-    if (!order.length) { empty.hidden = false; bar.hidden = true; return; }
-    empty.hidden = true; bar.hidden = false;
+    const gesture = $('gesture'), hint = $('hint');
+    if (!order.length) { empty.hidden = false; bar.hidden = true; gesture.classList.add('hidden'); return; }
+    empty.hidden = true; bar.hidden = false; gesture.classList.remove('hidden');
     $('total').textContent = order.length;
     $('pos').textContent = pos + 1;
     const id = order[pos];
@@ -94,13 +134,26 @@
     f.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
     f.allowFullscreen = true;
     stage.appendChild(f);
+    unmuteLater(f);
+    fitFrame();
     scheduleAdvance();
+    if (!hint.dataset.seen) {
+      hint.dataset.seen = '1';
+      hint.classList.add('show');
+      setTimeout(() => hint.classList.remove('show'), 2600);
+    }
   }
+
+  function next() { if (!order.length) return; pos = (pos + 1) % order.length; render(); }
+  function prev() { if (!order.length) return; pos = (pos - 1 + order.length) % order.length; render(); }
 
   window.addEventListener('message', (e) => {
     if (!/tiktok\.com$/.test(new URL(e.origin).hostname)) return;
     const d = e.data;
     const t = (d && (d.type || d.eventName || d.event)) || '';
+    if (/ready/i.test(String(t))) {
+      if (interacted) sendCmd(e.source, 'unMute');
+    }
     if (/end|ended|finish|complete/i.test(String(t))) {
       if ($('auto').checked) $('next').click();
     }
@@ -109,14 +162,73 @@
   $('auto').addEventListener('change', scheduleAdvance);
   $('dur').addEventListener('change', scheduleAdvance);
 
+  let hideTimer = null;
+  function showBar() {
+    bar.classList.remove('hidden');
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      if (!$('auto').matches(':focus')) bar.classList.add('hidden');
+    }, 2500);
+  }
+  ['pointermove', 'pointerdown', 'keydown'].forEach((ev) =>
+    document.addEventListener(ev, showBar, { passive: true })
+  );
+  bar.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+  bar.addEventListener('pointerleave', showBar);
+  window.addEventListener('resize', showBar);
+  showBar();
+
   function load(ids) {
     order = shuffle(ids);
     pos = 0;
     render();
   }
 
-  $('next').onclick = () => { if (!order.length) return; pos = (pos + 1) % order.length; render(); };
-  $('prev').onclick = () => { if (!order.length) return; pos = (pos - 1 + order.length) % order.length; render(); };
+  $('next').onclick = next;
+  $('prev').onclick = prev;
+
+  // Bottom strip: swipe up = next, swipe down = prev; taps above it reach the TikTok player.
+  const gesture = $('gesture');
+  let sx = 0, sy = 0, startT = 0, moved = false;
+  gesture.addEventListener('pointerdown', (e) => {
+    sx = e.clientX; sy = e.clientY; startT = Date.now(); moved = false;
+    interacted = true;
+  });
+  gesture.addEventListener('pointermove', (e) => {
+    if (Math.abs(e.clientY - sy) > 10 || Math.abs(e.clientX - sx) > 10) moved = true;
+  });
+  gesture.addEventListener('pointerup', (e) => {
+    const dy = e.clientY - sy, dx = e.clientX - sx, dt = Date.now() - startT;
+    const threshold = Math.max(45, innerHeight * 0.05);
+    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > threshold && dt < 900) {
+      if (dy < 0) next(); else prev();
+      return;
+    }
+    if (moved || dt >= 300) return;
+    // A tap on the strip just asks for sound.
+    const f = stage.querySelector('iframe');
+    if (f) { sendCmd(f.contentWindow, 'unMute'); sendCmd(f.contentWindow, 'play'); }
+    if (bar.classList.contains('hidden')) showBar();
+  });
+
+  // Mouse wheel and keys do the same on desktop.
+  let wheelAcc = 0, wheelLock = 0;
+  window.addEventListener('wheel', (e) => {
+    interacted = true;
+    wheelAcc += e.deltaY;
+    if (Date.now() < wheelLock) return;
+    if (Math.abs(wheelAcc) > 60) {
+      wheelAcc > 0 ? next() : prev();
+      wheelAcc = 0;
+      wheelLock = Date.now() + 550;
+    }
+  }, { passive: true });
+  window.addEventListener('keydown', (e) => {
+    if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    interacted = true;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); next(); }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+  });
   $('reshuffle').onclick = () => { if (!order.length) return; load(order); };
   $('loadnew').onclick = () => {
     const v = prompt('Paste shuffle URL or comma-separated video IDs:');

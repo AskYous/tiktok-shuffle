@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#000000" />
+<title>Shuffle</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff;
+    font-family: -apple-system, system-ui, sans-serif; overscroll-behavior: none;
+  }
+  #stage { position: fixed; inset: 0; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+
+  #bar {
+    position: absolute; left: 0; right: 0; top: 0; z-index: 5;
+    display: flex; align-items: center; gap: 10px;
+    padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    background: linear-gradient(#000c, #0000);
+    font-size: 12px; transition: opacity .25s ease;
+  }
+  #bar.hidden { opacity: 0; pointer-events: none; }
+  #bar .grow { flex: 1; }
+  #bar button {
+    background: #ffffff1a; color: #fff; border: 1px solid #ffffff26; border-radius: 999px;
+    padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  #bar button:active { background: #ffffff33; }
+
+  #meta { position: absolute; left: 12px; bottom: calc(26px + env(safe-area-inset-bottom)); z-index: 4;
+    font-size: 12px; color: #fff; text-shadow: 0 1px 6px #000; opacity: .8; pointer-events: none; }
+
+  #progress { position: absolute; left: 0; right: 0; bottom: env(safe-area-inset-bottom); height: 3px; background: #ffffff22; z-index: 4; }
+  #progress > i { display: block; height: 100%; width: 0; background: #fe2c55; }
+
+  #toast {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    z-index: 6; padding: 12px 18px; border-radius: 999px; background: #000000b3;
+    font-size: 14px; font-weight: 600; text-align: center; pointer-events: none;
+    opacity: 0; transition: opacity .2s ease;
+  }
+  #toast.show { opacity: 1; }
+
+  #spinner {
+    position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px;
+    border: 3px solid #ffffff33; border-top-color: #fe2c55; border-radius: 50%;
+    animation: spin .9s linear infinite; z-index: 3; display: none;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #tap {
+    position: absolute; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    z-index: 6; padding: 10px 16px; border-radius: 999px; background: #fe2c55; color: #fff;
+    font-size: 13px; font-weight: 700; border: 0; display: none;
+  }
+  #tap.show { display: block; }
+
+  #empty { position: absolute; inset: 0; display: none; place-content: center; text-align: center; padding: 24px; }
+  #empty.show { display: grid; }
+</style>
+</head>
+<body>
+<main id="stage">
+  <video id="v" playsinline preload="auto"></video>
+  <div id="spinner"></div>
+  <div id="bar" class="hidden">
+    <button id="shuffle">⇄ Shuffle</button>
+    <button id="prev">‹</button>
+    <button id="next">›</button>
+    <span class="grow"></span>
+    <span id="counter">0/0</span>
+  </div>
+  <div id="meta"></div>
+  <div id="progress"><i></i></div>
+  <div id="toast"></div>
+  <button id="tap">Tap for sound</button>
+  <div id="empty"><p>No playlist. Run <code>/sync</code> on the service first.</p></div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const video = $('v'), bar = $('bar'), spinner = $('spinner'), progress = $('progress').firstElementChild;
+  let items = [], order = [], pos = 0, muted = true, barTimer = null, toastTimer = null;
+
+  const shuffle = (arr) => {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  };
+
+  const toast = (text, ms = 1200) => {
+    const t = $('toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+  };
+
+  const showBar = () => {
+    bar.classList.remove('hidden');
+    clearTimeout(barTimer);
+    barTimer = setTimeout(() => bar.classList.add('hidden'), 2600);
+  };
+
+  const setMuted = (m) => {
+    muted = m;
+    video.muted = m;
+    if (!m) $('tap').classList.remove('show');
+    toast(m ? 'Muted' : 'Sound on');
+  };
+
+  function prefetch(i) {
+    const item = order[i];
+    if (!item) return;
+    fetch('/warm/' + item, { cache: 'no-store' }).catch(() => {});
+  }
+
+  function play(index) {
+    if (!order.length) return;
+    pos = (index + order.length) % order.length;
+    const item = order[pos];
+    $('counter').textContent = `${pos + 1}/${order.length}`;
+    $('meta').textContent = items.byId[item] ? (items.byId[item].desc || '') : '';
+    spinner.style.display = 'block';
+    video.src = '/v/' + item;
+    video.load();
+    const p = video.play();
+    if (p && p.catch) p.catch(() => {});
+    prefetch(pos + 1);
+  }
+
+  const next = () => play(pos + 1);
+  const prev = () => play(pos - 1);
+
+  video.addEventListener('canplay', () => { spinner.style.display = 'none'; });
+  video.addEventListener('waiting', () => { spinner.style.display = 'block'; });
+  video.addEventListener('playing', () => {
+    spinner.style.display = 'none';
+    if (!video.muted) $('tap').classList.remove('show');
+  });
+  video.addEventListener('error', () => {
+    spinner.style.display = 'none';
+    toast('Skipping unavailable video', 900);
+    setTimeout(next, 700);
+  });
+  video.addEventListener('timeupdate', () => {
+    if (video.duration) progress.style.width = `${(video.currentTime / video.duration) * 100}%`;
+  });
+  video.addEventListener('ended', next);
+
+  // pointer: swipe up/down anywhere, tap = play/pause, first tap also enables sound
+  let sx = 0, sy = 0, t0 = 0, moved = false;
+  const stage = $('stage');
+  stage.addEventListener('pointerdown', (e) => {
+    sx = e.clientX; sy = e.clientY; t0 = Date.now(); moved = false;
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (Math.abs(e.clientY - sy) > 12 || Math.abs(e.clientX - sx) > 12) moved = true;
+  });
+  stage.addEventListener('pointerup', (e) => {
+    const dy = e.clientY - sy, dx = e.clientX - sx, dt = Date.now() - t0;
+    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > Math.max(40, innerHeight * 0.05) && dt < 900) {
+      if (muted) setMuted(false);
+      dy < 0 ? next() : prev();
+      return;
+    }
+    if (moved || dt > 350) return;
+    if (muted) { setMuted(false); video.play().catch(() => {}); return; }
+    if (video.paused) { video.play().catch(() => {}); toast('Play'); } else { video.pause(); toast('Paused'); }
+    showBar();
+  });
+
+  // desktop
+  let wheelAcc = 0, wheelLock = 0;
+  window.addEventListener('wheel', (e) => {
+    wheelAcc += e.deltaY;
+    if (Date.now() < wheelLock) return;
+    if (Math.abs(wheelAcc) > 60) {
+      if (muted) setMuted(false);
+      wheelAcc > 0 ? next() : prev();
+      wheelAcc = 0;
+      wheelLock = Date.now() + 450;
+    }
+  }, { passive: true });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); next(); }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+    if (e.key === 'm') setMuted(!muted);
+  });
+
+  $('next').onclick = next;
+  $('prev').onclick = prev;
+  $('shuffle').onclick = () => { order = shuffle(order); play(0); };
+  $('tap').onclick = (e) => { e.stopPropagation(); setMuted(false); video.play().catch(() => {}); };
+
+  async function boot() {
+    try {
+      const data = await (await fetch('/playlist.json', { cache: 'no-store' })).json();
+      items = data.items || [];
+      items.byId = Object.fromEntries(items.map((i) => [i.id, i]));
+      if (!items.length) throw new Error('empty');
+      order = shuffle(items.map((i) => i.id));
+      play(0);
+      $('tap').classList.add('show');
+      showBar();
+    } catch (err) {
+      $('empty').classList.add('show');
+    }
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

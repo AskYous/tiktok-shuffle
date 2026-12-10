@@ -237,6 +237,15 @@ class Service:
             shot = self.browser.call("Page.captureScreenshot", params, session=self.sess, timeout=30)
             return base64.b64decode(shot["data"])
 
+    def snapshot(self):
+        """Screenshot whatever the fetcher tab is showing (debug aid)."""
+        with self.lock:
+            if not self.sess:
+                self._new_tab("about:blank")
+            info = self.browser.eval(self.sess, "JSON.stringify({url: location.href, title: document.title})", timeout=20)
+            shot = self.browser.call("Page.captureScreenshot", {"format": "png"}, session=self.sess, timeout=30)
+            return base64.b64decode(shot["data"]), info
+
     # ---------- video bytes ----------
     def video(self, vid):
         if vid in self.cache:
@@ -346,6 +355,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(warm)
         if path == "/health":
             return self._json(lambda: {"ok": True, "cached": list(SVC.cache)})
+        if path == "/login/shot":
+            try:
+                png, info = SVC.snapshot()
+            except Exception as exc:
+                return self._json(lambda: {"error": str(exc)[:300]})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("X-Page", str(info)[:200])
+            self.end_headers()
+            self.wfile.write(png)
+            return
         if path == "/login/status":
             return self._json(lambda: SVC.login_status())
         if path == "/login/qr":

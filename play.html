@@ -200,11 +200,24 @@
   $('tap').onclick = (e) => { e.stopPropagation(); setMuted(false); video.play().catch(() => {}); };
 
   async function boot() {
-    try {
+    const loadPlaylist = async () => {
       const data = await (await fetch('/playlist.json', { cache: 'no-store' })).json();
-      items = data.items || [];
-      items.byId = Object.fromEntries(items.map((i) => [i.id, i]));
+      return data.items || [];
+    };
+    try {
+      items = await loadPlaylist();
       if (!items.length) throw new Error('empty');
+    } catch (err) {
+      // First run on a fresh server: ask the service to read the collection, then retry.
+      toast('Reading the collection…', 6000);
+      try {
+        await fetch('/sync', { cache: 'no-store' });
+        items = await loadPlaylist();
+      } catch (e) {}
+    }
+    try {
+      if (!items.length) throw new Error('empty');
+      items.byId = Object.fromEntries(items.map((i) => [i.id, i]));
       order = shuffle(items.map((i) => i.id));
       play(0);
       $('tap').classList.add('show');

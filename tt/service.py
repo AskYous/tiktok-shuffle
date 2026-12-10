@@ -174,6 +174,45 @@ class Service:
                 self.playlist = json.load(fh)
         return self.playlist
 
+    # ---------- login helpers ----------
+    def login_status(self):
+        with self.lock:
+            if not self.sess:
+                self._new_tab("about:blank")
+            res = self.browser.call("Network.getCookies", {"urls": ["https://www.tiktok.com"]}, session=self.sess, timeout=20)
+            names = {c["name"] for c in res.get("cookies", [])}
+            return {"loggedIn": "sessionid" in names or "sessionid_ss" in names, "cookies": len(names)}
+
+    def login_qr(self):
+        """Open the TikTok login page and screenshot the QR code so it can be scanned."""
+        with self.lock:
+            if not self.sess:
+                self._new_tab("about:blank")
+            self._navigate("https://www.tiktok.com/login?lang=en", settle=5)
+            box = None
+            for _ in range(20):
+                js = """(() => {
+                  const pick = [...document.querySelectorAll('canvas, img, div')]
+                    .map(el => ({ el, r: el.getBoundingClientRect() }))
+                    .filter(x => x.r.width > 120 && x.r.width < 320 && Math.abs(x.r.width - x.r.height) < 12)
+                    .sort((a, b) => b.r.width - a.r.width);
+                  if (!pick.length) return '';
+                  const r = pick[0].r;
+                  return JSON.stringify({ x: r.x, y: r.y, w: r.width, h: r.height });
+                })()"""
+                box = self.browser.eval(self.sess, js, timeout=20)
+                if box:
+                    break
+                self._pump(0.5)
+            if not box:
+                raise RuntimeError("login QR not found on the page")
+            b = json.loads(box)
+            shot = self.browser.call("Page.captureScreenshot", {
+                "format": "png",
+                "clip": {"x": b["x"], "y": b["y"], "width": b["w"], "height": b["h"], "scale": 4},
+            }, session=self.sess, timeout=30)
+            return base64.b64decode(shot["data"])
+
     # ---------- video bytes ----------
     def video(self, vid):
         if vid in self.cache:
@@ -283,6 +322,20 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(warm)
         if path == "/health":
             return self._json(lambda: {"ok": True, "cached": list(SVC.cache)})
+        if path == "/login/status":
+            return self._json(lambda: SVC.login_status())
+        if path == "/login/qr":
+            try:
+                png = SVC.login_qr()
+            except Exception as exc:
+                return self._json(lambda: {"error": str(exc)[:300]})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(png)
+            return
         return super().do_GET()
 
     def _json(self, fn):

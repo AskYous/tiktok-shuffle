@@ -219,8 +219,22 @@ class Service:
                     break
                 self._pump(1.0)
             self._pump(2.0)
-            shot = self.browser.call("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False},
-                                     session=self.sess, timeout=30)
+            # Crop tight on the QR itself so it scans reliably from a screenshot.
+            box = self.browser.eval(self.sess, """(() => {
+              const sq = [...document.querySelectorAll('canvas, img, div')]
+                .map(e => e.getBoundingClientRect())
+                .filter(r => r.width > 120 && r.width < 400 && Math.abs(r.width - r.height) < 6);
+              if (!sq.length) return '';
+              sq.sort((a, b) => b.width - a.width);
+              const r = sq[0];
+              return JSON.stringify({ x: r.x, y: r.y, width: r.width, height: r.height });
+            })()""", timeout=20)
+            params = {"format": "png", "captureBeyondViewport": False}
+            if box:
+                b2 = json.loads(box)
+                params["clip"] = {"x": b2["x"] - 8, "y": b2["y"] - 8,
+                                  "width": b2["width"] + 16, "height": b2["height"] + 16, "scale": 3}
+            shot = self.browser.call("Page.captureScreenshot", params, session=self.sess, timeout=30)
             return base64.b64decode(shot["data"])
 
     # ---------- video bytes ----------

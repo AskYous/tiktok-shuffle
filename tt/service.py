@@ -140,76 +140,113 @@ class Service:
             url = open(COLLECTION_FILE).read().strip()
         if not self.sess:
             self._new_tab("about:blank")
+        favorites = url.rstrip("/").endswith("/favorites")
+
+        def click_tab(label):
+            box = self.browser.eval(self.sess, """(label => {
+              const cands = [...document.querySelectorAll('[role=tab],div,span,button,a')]
+                .filter(e => (e.textContent || '').trim() === label)
+                .map(e => ({ r: e.getBoundingClientRect() }))
+                .filter(x => x.r.width > 0);
+              if (!cands.length) return '';
+              cands.sort((a, b) => a.r.width * a.r.height - b.r.width * b.r.height);
+              const r = cands[0].r;
+              return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+            })(""" + json.dumps(label) + ")", timeout=20)
+            if not box:
+                return False
+            b2 = json.loads(box)
+            for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+                self.browser.call("Input.dispatchMouseEvent", {
+                    "type": kind, "x": b2["x"], "y": b2["y"], "button": "left", "clickCount": 1,
+                }, session=self.sess, timeout=20)
+            return True
+
         self.browser.events.clear()
-        self.browser.call("Page.navigate", {"url": url}, session=self.sess, timeout=60)
-        for _ in range(40):
-            if any(ev.get("method") == "Network.requestWillBeSent" and "/api/collection" in ev["params"]["request"]["url"]
-                   for ev in self.browser.events):
-                break
+        # Both kinds of list are read the same way: drive the real page and read each
+        # item_list response body. Replaying a rewritten cursor gets rejected, this does not.
+        if favorites:
+            handle = url.split("/@")[1].split("/")[0] if "/@" in url else "me"
+            target = f"https://www.tiktok.com/@{handle}"
+        else:
+            target = url
+        try:
+            self.browser.call("Network.setCacheDisabled", {"cacheDisabled": True}, session=self.sess, timeout=10)
+        except Exception:
+            pass
+        self.browser.call("Page.navigate", {"url": target}, session=self.sess, timeout=60)
+        for _ in range(10):
             self._pump(1.0)
-
-        def collect():
-            out = []
-            for ev in self.browser.events:
-                if ev.get("method") == "Network.requestWillBeSent":
-                    u = ev["params"]["request"]["url"]
-                    if "/api/collection" in u:
-                        out.append(u)
-            return list(dict.fromkeys(out))
-
-        cands = collect()
-        if not any("item_list" in c for c in cands):
-            # A cached page may skip the item requests; force a fresh load and watch again.
-            self.browser.events.clear()
-            self.browser.call("Page.reload", {"ignoreCache": True}, session=self.sess, timeout=60)
-            for _ in range(30):
-                if any("item_list" in c for c in collect()):
+        if favorites:
+            for _ in range(3):
+                if click_tab("Favorites"):
                     break
                 self._pump(1.0)
-            cands = collect()
-        cands.sort(key=lambda c: 0 if "item_list" in c else 1)
 
         items = {}
-        for signed in cands:
-            cursor = "0"
-            got_any = False
-            for _ in range(30):
-                js = f"""(async () => {{
-                  const u = new URL({json.dumps(signed)});
-                  u.searchParams.set('cursor', {json.dumps(cursor)});
-                  u.searchParams.set('count', '30');
-                  const r = await fetch(u.toString(), {{ credentials: 'include' }});
-                  if (!(r.headers.get('content-type') || '').includes('json')) return JSON.stringify({{ error: r.status }});
-                  const j = await r.json();
-                  return JSON.stringify({{ items: (j.itemList || []).map(it => ({{
-                      id: it.id,
-                      url: it.video && it.video.playAddr,
-                      dur: it.video && it.video.duration,
-                      author: it.author && it.author.uniqueId,
-                      desc: (it.desc || '').slice(0, 140)
-                    }})), hasMore: !!j.hasMore, cursor: String(j.cursor) }});
-                }})()"""
-                raw = self.browser.eval(self.sess, js, await_promise=True, timeout=60)
-                data = json.loads(raw)
-                if data.get("error"):
+        seen = set()
+        stale = 0
+        for _ in range(400):
+            try:
+                before = len(items)
+                self.browser.eval(self.sess, """(() => {
+                  window.scrollTo(0, document.body.scrollHeight);
+                  const sc = document.scrollingElement || document.documentElement;
+                  if (sc) sc.scrollTop = sc.scrollHeight;
+                  return sc ? sc.scrollTop : 0;
+                })()""", timeout=30)
+                for _ in range(3):
+                    self.browser.call("Input.dispatchMouseEvent", {
+                        "type": "mouseWheel", "x": 200, "y": 300, "deltaX": 0, "deltaY": 4000,
+                    }, session=self.sess, timeout=20)
+                    self._pump(0.4)
+                self._pump(0.6)
+                self.sync_state["videos"] = len(items)
+                for ev in list(self.browser.events):
+                    if ev.get("method") != "Network.responseReceived":
+                        continue
+                    u = ev["params"]["response"]["url"]
+                    if "item_list" not in u:
+                        continue
+                    rid = ev["params"]["requestId"]
+                    if rid in seen:
+                        continue
+                    seen.add(rid)
+                    try:
+                        body = self.browser.call("Network.getResponseBody", {"requestId": rid}, session=self.sess, timeout=30)
+                        raw = body["body"]
+                        if body.get("base64Encoded"):
+                            raw = base64.b64decode(raw).decode("utf-8", "ignore")
+                        data = json.loads(raw)
+                    except Exception:
+                        continue
+                    for it in data.get("itemList") or []:
+                        vid = it.get("id")
+                        play = (it.get("video") or {}).get("playAddr")
+                        if vid and play:
+                            items[vid] = {"id": vid, "url": play,
+                                          "dur": (it.get("video") or {}).get("duration"),
+                                          "author": (it.get("author") or {}).get("uniqueId"),
+                                          "desc": (it.get("desc") or "")[:140]}
+                stale = stale + 1 if len(items) == before else 0
+                if stale >= 14:
                     break
-                batch = [it for it in data["items"] if it.get("url")]
-                if batch:
-                    got_any = True
-                for it in batch:
-                    items[it["id"]] = it
-                if not data.get("hasMore"):
-                    break
-                cursor = data["cursor"]
-            if got_any:
-                break
+            except Exception:
+                time.sleep(2)
+                try:
+                    self.browser.events.clear()
+                    self.browser.call("Runtime.evaluate", {"expression": "1"}, session=self.sess, timeout=30)
+                except Exception:
+                    pass
+                continue
+        cands = []
 
         if not items:
             raise RuntimeError("no videos found (collection requests seen: %d)" % len(cands))
 
         playlist = {
             "collection": url,
-            "name": url.rstrip("/").split("/")[-1],
+            "name": "All favourites" if favorites else url.rstrip("/").split("/")[-1].rsplit("-", 1)[0],
             "updated": int(time.time()),
             "items": list(items.values()),
         }
@@ -628,7 +665,7 @@ img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;bac
             def select():
                 payload = json.loads(self.rfile.read(length) or b"{}")
                 url = (payload.get("url") or "").strip()
-                if "/collection/" not in url:
+                if "/collection/" not in url and not url.rstrip("/").endswith("/favorites"):
                     raise ValueError("that is not a collection link")
                 with open(COLLECTION_FILE, "w") as fh:
                     fh.write(url)

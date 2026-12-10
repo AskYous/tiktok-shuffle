@@ -38,6 +38,15 @@
     font-size: 12px; color: #fff; text-shadow: 0 1px 6px #000; opacity: .8; pointer-events: none; }
 
   #progress { position: absolute; left: 0; right: 0; bottom: env(safe-area-inset-bottom); height: 3px; background: #ffffff22; z-index: 4; }
+  #scrub {
+    position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) - 6px);
+    width: 100%; height: 16px; margin: 0; z-index: 5; appearance: none; background: transparent;
+  }
+  #scrub::-webkit-slider-runnable-track { height: 3px; background: transparent; }
+  #scrub::-webkit-slider-thumb {
+    appearance: none; width: 14px; height: 14px; margin-top: -5.5px; border-radius: 50%;
+    background: #fe2c55; border: 2px solid #fff;
+  }
   #progress > i { display: block; height: 100%; width: 0; background: #fe2c55; }
 
   #toast {
@@ -76,11 +85,13 @@
     <button id="next">›</button>
     <select id="coll" title="collection"></select>
     <button id="add">＋</button>
+    <button id="refresh" title="check for new videos">⟳</button>
     <span class="grow"></span>
     <span id="counter">0/0</span>
   </div>
   <div id="meta"></div>
   <div id="progress"><i></i></div>
+  <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="seek" />
   <div id="toast"></div>
   <button id="tap">Tap for sound</button>
   <div id="empty"><p>No playlist. Run <code>/sync</code> on the service first.</p></div>
@@ -198,6 +209,34 @@
     if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
     if (e.key === 'm') setMuted(!muted);
   });
+
+  const scrub = $('scrub');
+  let dragging = false;
+  scrub.addEventListener('pointerdown', () => { dragging = true; });
+  scrub.addEventListener('pointerup', () => { dragging = false; });
+  scrub.addEventListener('input', () => {
+    if (!video.duration) return;
+    video.currentTime = (Number(scrub.value) / 1000) * video.duration;
+  });
+  video.addEventListener('timeupdate', () => {
+    if (!dragging && video.duration) scrub.value = String(Math.round((video.currentTime / video.duration) * 1000));
+  });
+  video.addEventListener('loadedmetadata', () => { scrub.value = '0'; });
+  scrub.addEventListener('click', (e) => e.stopPropagation());
+
+  $('refresh').onclick = async (e) => {
+    e.stopPropagation();
+    toast('Checking for new videos…', 5000);
+    await fetch('/refresh', { cache: 'no-store' });
+    for (let i = 0; i < 90; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const st = await (await fetch('/sync/status', { cache: 'no-store' })).json();
+      if (!st.running) break;
+    }
+    await boot();
+    loadCollections();
+    toast('Up to date');
+  };
 
   $('next').onclick = next;
   $('prev').onclick = prev;

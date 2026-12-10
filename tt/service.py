@@ -113,18 +113,18 @@ class Service:
             self._pump(0.3)
 
     # ---------- collection scrape ----------
-    def sync(self):
+    def sync(self, delta=False):
         with self.lock:
-            return self._sync_inner()
+            return self._sync_inner(delta=delta)
 
-    def sync_async(self):
+    def sync_async(self, delta=False):
         if self.sync_state["running"]:
             return {"started": False, **self.sync_state}
 
         def run():
             self.sync_state.update(running=True, error=None)
             try:
-                res = self.sync()
+                res = self.sync(delta=delta)
                 self.sync_state.update(videos=res.get("videos", 0))
             except Exception as exc:
                 self.sync_state.update(error=str(exc)[:300])
@@ -134,7 +134,7 @@ class Service:
         threading.Thread(target=run, daemon=True).start()
         return {"started": True}
 
-    def _sync_inner(self):
+    def _sync_inner(self, delta=False):
         url = os.environ.get("COLLECTION_URL", "").strip()
         if not url:
             url = open(COLLECTION_FILE).read().strip()
@@ -183,24 +183,31 @@ class Service:
                     break
                 self._pump(1.0)
 
+        known = set()
+        if delta:
+            try:
+                known = {i["id"] for i in (self.load_playlist().get("items") or [])}
+            except Exception:
+                known = set()
         items = {}
         seen = set()
         stale = 0
-        for _ in range(400):
+        for _ in range(800):
             try:
                 before = len(items)
+                # The feed only loads more when the last row is actually on screen, so walk
+                # the cards into view instead of jumping straight to the document bottom.
                 self.browser.eval(self.sess, """(() => {
-                  window.scrollTo(0, document.body.scrollHeight);
-                  const sc = document.scrollingElement || document.documentElement;
-                  if (sc) sc.scrollTop = sc.scrollHeight;
-                  return sc ? sc.scrollTop : 0;
+                  const cards = [...document.querySelectorAll('a[href*="/video/"]')];
+                  const last = cards[cards.length - 1];
+                  if (last) last.scrollIntoView({ block: 'end' });
+                  window.scrollBy(0, Math.round(window.innerHeight * 0.9));
+                  return cards.length;
                 })()""", timeout=30)
-                for _ in range(3):
-                    self.browser.call("Input.dispatchMouseEvent", {
-                        "type": "mouseWheel", "x": 200, "y": 300, "deltaX": 0, "deltaY": 4000,
-                    }, session=self.sess, timeout=20)
-                    self._pump(0.4)
-                self._pump(0.6)
+                self.browser.call("Input.dispatchMouseEvent", {
+                    "type": "mouseWheel", "x": 200, "y": 300, "deltaX": 0, "deltaY": 1200,
+                }, session=self.sess, timeout=20)
+                self._pump(1.1)
                 self.sync_state["videos"] = len(items)
                 for ev in list(self.browser.events):
                     if ev.get("method") != "Network.responseReceived":
@@ -228,8 +235,11 @@ class Service:
                                           "dur": (it.get("video") or {}).get("duration"),
                                           "author": (it.get("author") or {}).get("uniqueId"),
                                           "desc": (it.get("desc") or "")[:140]}
+                if delta and items and all(i["id"] in known for i in items.values()):
+                    stale = 99
+                    break
                 stale = stale + 1 if len(items) == before else 0
-                if stale >= 14:
+                if stale >= 24:
                     break
             except Exception:
                 time.sleep(2)
@@ -243,6 +253,14 @@ class Service:
 
         if not items:
             raise RuntimeError("no videos found (collection requests seen: %d)" % len(cands))
+
+        if delta and known:
+            try:
+                prev = self.load_playlist().get("items") or []
+            except Exception:
+                prev = []
+            for it in prev:
+                items.setdefault(it["id"], it)
 
         playlist = {
             "collection": url,
@@ -559,6 +577,8 @@ class Handler(SimpleHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/sync":
             return self._json(lambda: SVC.sync_async())
+        if path == "/refresh":
+            return self._json(lambda: SVC.sync_async(delta=True))
         if path == "/collections":
             def known():
                 try:
@@ -574,7 +594,13 @@ class Handler(SimpleHTTPRequestHandler):
 
             return self._json(known)
         if path == "/sync/status":
-            return self._json(lambda: dict(SVC.sync_state, videos=len((SVC.playlist or {}).get("items", [])) if SVC.playlist else SVC.sync_state["videos"]))
+            def state():
+                st = dict(SVC.sync_state)
+                if not st["running"] and SVC.playlist:
+                    st["videos"] = len(SVC.playlist.get("items") or [])
+                return st
+
+            return self._json(state)
         if path == "/playlist.json":
             return self._json(lambda: SVC.load_playlist())
         if path.startswith("/v/"):
@@ -759,14 +785,35 @@ img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;bac
             self.end_headers()
             self.wfile.write(body)
             return
-        self.send_response(200)
+        rng = self.headers.get("Range") or ""
+        start = 0
+        end = len(data) - 1
+        partial = False
+        if rng.startswith("bytes="):
+            try:
+                spec = rng.split("=", 1)[1].split(",")[0]
+                a, _, b = spec.partition("-")
+                if a:
+                    start = int(a)
+                    end = int(b) if b else end
+                elif b:
+                    start = max(0, len(data) - int(b))
+                start = max(0, min(start, len(data) - 1))
+                end = max(start, min(end, len(data) - 1))
+                partial = True
+            except Exception:
+                partial = False
+        chunk = data[start:end + 1]
+        self.send_response(206 if partial else 200)
         self.send_header("Content-Type", "video/mp4")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Accept-Ranges", "none")
+        self.send_header("Content-Length", str(len(chunk)))
+        self.send_header("Accept-Ranges", "bytes")
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
-        self.wfile.write(data)
+        self.wfile.write(chunk)
 
 
 def main():

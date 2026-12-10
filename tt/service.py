@@ -29,7 +29,8 @@ PORT = int(os.environ.get("TT_PORT", "8000"))
 CDP_PORT = 9333
 DATA_DIR = os.environ.get("DATA_DIR") or HERE
 PLAYLIST = os.path.join(DATA_DIR, "playlist.json")
-COLLECTION_FILE = os.path.join(HERE, "collection.url")
+COLLECTION_FILE = os.environ.get("COLLECTION_FILE") or os.path.join(DATA_DIR, "collection.url")
+COLLECTIONS_FILE = os.path.join(DATA_DIR, "collections.json")
 CACHE_LIMIT = 3
 
 
@@ -215,7 +216,20 @@ class Service:
         with open(PLAYLIST, "w") as fh:
             json.dump(playlist, fh)
         self.playlist = playlist
+        self._remember_collection(playlist)
         return {"videos": len(playlist["items"]), "name": playlist["name"]}
+
+    def _remember_collection(self, playlist):
+        try:
+            known = json.load(open(COLLECTIONS_FILE))
+        except Exception:
+            known = []
+        entry = {"name": playlist["name"], "url": playlist["collection"],
+                 "videos": len(playlist["items"]), "updated": playlist["updated"]}
+        known = [k for k in known if k.get("url") != entry["url"]] + [entry]
+        known.sort(key=lambda k: k.get("updated", 0), reverse=True)
+        with open(COLLECTIONS_FILE, "w") as fh:
+            json.dump(known[:20], fh)
 
     def load_playlist(self):
         if self.playlist is None:
@@ -508,6 +522,20 @@ class Handler(SimpleHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/sync":
             return self._json(lambda: SVC.sync_async())
+        if path == "/collections":
+            def known():
+                try:
+                    items = json.load(open(COLLECTIONS_FILE))
+                except Exception:
+                    items = []
+                active = ""
+                try:
+                    active = open(COLLECTION_FILE).read().strip()
+                except Exception:
+                    pass
+                return {"active": active, "collections": items}
+
+            return self._json(known)
         if path == "/sync/status":
             return self._json(lambda: dict(SVC.sync_state, videos=len((SVC.playlist or {}).get("items", [])) if SVC.playlist else SVC.sync_state["videos"]))
         if path == "/playlist.json":
@@ -594,6 +622,20 @@ img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;bac
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
+        if path == "/select":
+            length = int(self.headers.get("Content-Length") or 0)
+
+            def select():
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                url = (payload.get("url") or "").strip()
+                if "/collection/" not in url:
+                    raise ValueError("that is not a collection link")
+                with open(COLLECTION_FILE, "w") as fh:
+                    fh.write(url)
+                SVC.sync_async()
+                return {"selected": url}
+
+            return self._json(select)
         if path == "/click":
             length = int(self.headers.get("Content-Length") or 0)
             payload = json.loads(self.rfile.read(length) or b"{}")

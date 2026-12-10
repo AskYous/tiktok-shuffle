@@ -147,13 +147,26 @@ class Service:
                 break
             self._pump(1.0)
 
-        cands = []
-        for ev in self.browser.events:
-            if ev.get("method") == "Network.requestWillBeSent":
-                u = ev["params"]["request"]["url"]
-                if "/api/collection" in u:
-                    cands.append(u)
-        cands = list(dict.fromkeys(cands))
+        def collect():
+            out = []
+            for ev in self.browser.events:
+                if ev.get("method") == "Network.requestWillBeSent":
+                    u = ev["params"]["request"]["url"]
+                    if "/api/collection" in u:
+                        out.append(u)
+            return list(dict.fromkeys(out))
+
+        cands = collect()
+        if not any("item_list" in c for c in cands):
+            # A cached page may skip the item requests; force a fresh load and watch again.
+            self.browser.events.clear()
+            self.browser.call("Page.reload", {"ignoreCache": True}, session=self.sess, timeout=60)
+            for _ in range(30):
+                if any("item_list" in c for c in collect()):
+                    break
+                self._pump(1.0)
+            cands = collect()
+        cands.sort(key=lambda c: 0 if "item_list" in c else 1)
 
         items = {}
         for signed in cands:
@@ -523,27 +536,6 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(png)
             return
-        if path == "/click":
-            length = int(self.headers.get("Content-Length") or 0)
-            payload = json.loads(self.rfile.read(length) or b"{}")
-            return self._json(lambda: SVC.click_text(payload.get("text", "")))
-        if path == "/type":
-            length = int(self.headers.get("Content-Length") or 0)
-            payload = json.loads(self.rfile.read(length) or b"{}")
-            return self._json(lambda: SVC.type_text(payload.get("text", ""), payload.get("submit", True)))
-        if path == "/playlist":
-            length = int(self.headers.get("Content-Length") or 0)
-            try:
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                items = payload.get("items") or []
-                data = {"collection": payload.get("collection", ""), "name": payload.get("name", "uploaded"),
-                        "updated": int(time.time()), "items": items}
-                with open(PLAYLIST, "w") as fh:
-                    json.dump(data, fh)
-                SVC.playlist = data
-                return self._json(lambda: {"videos": len(items), "name": data["name"]})
-            except Exception as exc:
-                return self._json(lambda: {"error": str(exc)[:300]})
         if path == "/login/import":
             length = int(self.headers.get("Content-Length") or 0)
             try:
@@ -602,6 +594,27 @@ img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;bac
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
+        if path == "/click":
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            return self._json(lambda: SVC.click_text(payload.get("text", "")))
+        if path == "/type":
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            return self._json(lambda: SVC.type_text(payload.get("text", ""), payload.get("submit", True)))
+        if path == "/playlist":
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                items = payload.get("items") or []
+                data = {"collection": payload.get("collection", ""), "name": payload.get("name", "uploaded"),
+                        "updated": int(time.time()), "items": items}
+                with open(PLAYLIST, "w") as fh:
+                    json.dump(data, fh)
+                SVC.playlist = data
+                return self._json(lambda: {"videos": len(items), "name": data["name"]})
+            except Exception as exc:
+                return self._json(lambda: {"error": str(exc)[:300]})
         if path == "/login/import":
             length = int(self.headers.get("Content-Length") or 0)
             try:

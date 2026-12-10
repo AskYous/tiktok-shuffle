@@ -2,3 +2,4 @@
   <p>Scan with the TikTok app (profile \u2192 scan). The code refreshes itself.</p>
 127.0.0.1 "GET /sync HTTP/1.1" 200 -
 127.0.0.1 "GET /sync/status HTTP/1.1" 200 -
+127.0.0.1 "GET /login/status HTTP/1.1" 200 -

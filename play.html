@@ -208,10 +208,15 @@
       items = await loadPlaylist();
       if (!items.length) throw new Error('empty');
     } catch (err) {
-      // First run on a fresh server: ask the service to read the collection, then retry.
-      toast('Reading the collection…', 6000);
+      // First run on a fresh server: ask the service to read the collection, then poll for it.
+      toast('Reading the collection…', 8000);
       try {
         await fetch('/sync', { cache: 'no-store' });
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 2000));
+          const st = await (await fetch('/sync/status', { cache: 'no-store' })).json();
+          if (!st.running) break;
+        }
         items = await loadPlaylist();
       } catch (e) {}
     }

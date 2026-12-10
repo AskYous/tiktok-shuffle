@@ -95,6 +95,10 @@ class Service:
         self.tab, self.sess = tid, sess
         self.browser.call("Network.enable", {}, session=sess, timeout=20)
         self.browser.call("Page.enable", {}, session=sess, timeout=20)
+        try:
+            self.browser.call("Emulation.setFocusEmulationEnabled", {"enabled": True}, session=sess, timeout=10)
+        except Exception:
+            pass
         return sess
 
     def _pump(self, seconds=0.2):
@@ -295,6 +299,11 @@ class Service:
         with self.lock:
             if not self.sess:
                 self._new_tab("about:blank")
+            try:
+                self.browser.call("Page.bringToFront", {}, session=self.sess, timeout=10)
+                self.browser.call("Page.setWebLifecycleState", {"state": "active"}, session=self.sess, timeout=10)
+            except Exception:
+                pass
             current = str(self.browser.eval(self.sess, "location.pathname", timeout=20) or "")
             if fresh or not current.startswith("/login"):
                 self._navigate("https://www.tiktok.com/login?lang=en", settle=5)

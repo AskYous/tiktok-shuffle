@@ -307,10 +307,22 @@ class Service:
                 box = self._qr_box()
             if not box:
                 raise RuntimeError("QR not visible on the login page")
+            # Make sure the whole code is on screen before capturing, or the crop cuts it.
+            self.browser.eval(self.sess, """(() => {
+              const cands = [...document.querySelectorAll('canvas, img, div')]
+                .map(e => ({ e, r: e.getBoundingClientRect() }))
+                .filter(x => x.r.width > 120 && x.r.width < 400 && Math.abs(x.r.width - x.r.height) < 6);
+              if (!cands.length) return '';
+              cands.sort((a, b) => b.r.width - a.r.width);
+              cands[0].e.scrollIntoView({ block: 'center', inline: 'center' });
+              return 'scrolled';
+            })()""", timeout=20)
+            self._pump(1.0)
+            box = self._qr_box() or box
             b = json.loads(box)
-            params = {"format": "png", "captureBeyondViewport": False, "clip": {
-                "x": max(0, b["x"] - 8), "y": max(0, b["y"] - 8),
-                "width": b["width"] + 16, "height": b["height"] + 16, "scale": 3}}
+            params = {"format": "png", "captureBeyondViewport": True, "clip": {
+                "x": max(0, b["x"] - 10), "y": max(0, b["y"] - 10),
+                "width": b["width"] + 20, "height": b["height"] + 20, "scale": 3}}
             shot = self.browser.call("Page.captureScreenshot", params, session=self.sess, timeout=30)
             return base64.b64decode(shot["data"])
 

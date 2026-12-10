@@ -192,6 +192,38 @@ class Service:
                 names = {c["name"] for c in res.get("cookies", [])}
                 return {"loggedIn": "sessionid" in names or "sessionid_ss" in names, "cookies": len(names)}
 
+    def import_cookies(self, cookies):
+        """Copy a logged-in browser's cookies in, so the server inherits the session."""
+        with self.lock:
+            if not self.sess:
+                self._new_tab("about:blank")
+            self._navigate("https://www.tiktok.com/", settle=3)
+            added = 0
+            failed = 0
+            for c in cookies:
+                params = {
+                    "name": c.get("name"),
+                    "value": c.get("value"),
+                    "domain": c.get("domain") or ".tiktok.com",
+                    "path": c.get("path") or "/",
+                    "secure": bool(c.get("secure", True)),
+                    "httpOnly": bool(c.get("httpOnly", False)),
+                }
+                if c.get("expires") and c["expires"] > 0:
+                    params["expires"] = c["expires"]
+                if c.get("sameSite"):
+                    params["sameSite"] = c["sameSite"]
+                try:
+                    res = self.browser.call("Network.setCookie", params, session=self.sess, timeout=20)
+                    if res.get("success"):
+                        added += 1
+                    else:
+                        failed += 1
+                except Exception:
+                    failed += 1
+            status = self.login_status()
+            return {"added": added, "failed": failed, **status}
+
     def _qr_box(self):
         return self.browser.eval(self.sess, """(() => {
           const sq = [...document.querySelectorAll('canvas, img, div')]
@@ -377,6 +409,13 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(png)
             return
+        if path == "/login/import":
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                return self._json(lambda: SVC.import_cookies(payload.get("cookies") or []))
+            except Exception as exc:
+                return self._json(lambda: {"error": str(exc)[:300]})
         if path == "/login/status":
             return self._json(lambda: SVC.login_status())
         if path == "/login":

@@ -431,6 +431,19 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(png)
             return
+        if path == "/playlist":
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                items = payload.get("items") or []
+                data = {"collection": payload.get("collection", ""), "name": payload.get("name", "uploaded"),
+                        "updated": int(time.time()), "items": items}
+                with open(PLAYLIST, "w") as fh:
+                    json.dump(data, fh)
+                SVC.playlist = data
+                return self._json(lambda: {"videos": len(items), "name": data["name"]})
+            except Exception as exc:
+                return self._json(lambda: {"error": str(exc)[:300]})
         if path == "/login/import":
             length = int(self.headers.get("Content-Length") or 0)
             try:

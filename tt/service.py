@@ -202,7 +202,7 @@ class Service:
             for _ in range(6):
                 clicked = self.browser.eval(self.sess, """(() => {
                   const el = [...document.querySelectorAll('div, a, button, span')]
-                    .find(e => /qr code|code qr/i.test((e.textContent || '').trim()) && e.getBoundingClientRect().width < 400);
+                    .find(e => /^use qr code$/i.test((e.textContent || '').trim()) || /use qr code/i.test((e.getAttribute('aria-label') || '')));
                   if (el) { el.click(); return 'clicked'; }
                   return '';
                 })()""", timeout=20)

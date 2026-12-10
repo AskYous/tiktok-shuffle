@@ -1,0 +1,4 @@
+/Users/yousefshanawany/Developer/tiktok-shuffle/tt/service.py:465: SyntaxWarning: "\u" is an invalid escape sequence. Such sequences will not work in the future. Did you mean "\\u"? A raw string is also an option.
+  <p>Scan with the TikTok app (profile \u2192 scan). The code refreshes itself.</p>
+127.0.0.1 "GET /sync HTTP/1.1" 200 -
+127.0.0.1 "GET /sync/status HTTP/1.1" 200 -

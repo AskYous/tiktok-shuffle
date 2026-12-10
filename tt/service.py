@@ -133,67 +133,72 @@ class Service:
         url = os.environ.get("COLLECTION_URL", "").strip()
         if not url:
             url = open(COLLECTION_FILE).read().strip()
-        if True:
-                if not self.sess:
-                    self._new_tab("about:blank")
-                self.browser.events.clear()
-                self._navigate(url, settle=4)
+        if not self.sess:
+            self._new_tab("about:blank")
+        self.browser.events.clear()
+        self.browser.call("Page.navigate", {"url": url}, session=self.sess, timeout=60)
+        for _ in range(40):
+            if any(ev.get("method") == "Network.requestWillBeSent" and "/api/collection" in ev["params"]["request"]["url"]
+                   for ev in self.browser.events):
+                break
+            self._pump(1.0)
 
-                signed = None
-                for ev in self.browser.events:
-                    if ev.get("method") == "Network.requestWillBeSent":
-                        u = ev["params"]["request"]["url"]
-                        if "/api/collection/item_list/" in u:
-                            signed = u
-                if not signed:
-                    self._pump(2)
-                    for ev in self.browser.events:
-                        if ev.get("method") == "Network.requestWillBeSent":
-                            u = ev["params"]["request"]["url"]
-                            if "/api/collection/item_list/" in u:
-                                signed = u
-                if not signed:
-                    raise RuntimeError("could not capture the collection API request (is the collection URL right and logged in?)")
+        cands = []
+        for ev in self.browser.events:
+            if ev.get("method") == "Network.requestWillBeSent":
+                u = ev["params"]["request"]["url"]
+                if "/api/collection" in u:
+                    cands.append(u)
+        cands = list(dict.fromkeys(cands))
 
-                items = {}
-                cursor = "0"
-                for _ in range(30):
-                    js = f"""(async () => {{
-                      const u = new URL({json.dumps(signed)});
-                      u.searchParams.set('cursor', {json.dumps(cursor)});
-                      u.searchParams.set('count', '30');
-                      const r = await fetch(u.toString(), {{ credentials: 'include' }});
-                      if (!(r.headers.get('content-type') || '').includes('json')) return JSON.stringify({{ error: r.status }});
-                      const j = await r.json();
-                      return JSON.stringify({{ items: (j.itemList || []).map(it => ({{
-                          id: it.id,
-                          url: it.video && it.video.playAddr,
-                          dur: it.video && it.video.duration,
-                          author: it.author && it.author.uniqueId,
-                          desc: (it.desc || '').slice(0, 140)
-                        }})), hasMore: !!j.hasMore, cursor: String(j.cursor) }});
-                    }})()"""
-                    raw = self.browser.eval(self.sess, js, await_promise=True, timeout=60)
-                    data = json.loads(raw)
-                    if data.get("error"):
-                        raise RuntimeError(f"collection API said {data['error']}")
-                    for it in data["items"]:
-                        if it.get("url"):
-                            items[it["id"]] = it
-                    if not data.get("hasMore"):
-                        break
-                    cursor = data["cursor"]
+        items = {}
+        for signed in cands:
+            cursor = "0"
+            got_any = False
+            for _ in range(30):
+                js = f"""(async () => {{
+                  const u = new URL({json.dumps(signed)});
+                  u.searchParams.set('cursor', {json.dumps(cursor)});
+                  u.searchParams.set('count', '30');
+                  const r = await fetch(u.toString(), {{ credentials: 'include' }});
+                  if (!(r.headers.get('content-type') || '').includes('json')) return JSON.stringify({{ error: r.status }});
+                  const j = await r.json();
+                  return JSON.stringify({{ items: (j.itemList || []).map(it => ({{
+                      id: it.id,
+                      url: it.video && it.video.playAddr,
+                      dur: it.video && it.video.duration,
+                      author: it.author && it.author.uniqueId,
+                      desc: (it.desc || '').slice(0, 140)
+                    }})), hasMore: !!j.hasMore, cursor: String(j.cursor) }});
+                }})()"""
+                raw = self.browser.eval(self.sess, js, await_promise=True, timeout=60)
+                data = json.loads(raw)
+                if data.get("error"):
+                    break
+                batch = [it for it in data["items"] if it.get("url")]
+                if batch:
+                    got_any = True
+                for it in batch:
+                    items[it["id"]] = it
+                if not data.get("hasMore"):
+                    break
+                cursor = data["cursor"]
+            if got_any:
+                break
 
-                playlist = {
-                    "collection": url,
-                    "name": url.rstrip("/").split("/")[-1],
-                    "updated": int(time.time()),
-                    "items": list(items.values()),
-                }
-                with open(PLAYLIST, "w") as fh:
-                    json.dump(playlist, fh)
-                self.playlist = playlist
-                return {"videos": len(playlist["items"]), "name": playlist["name"]}
+        if not items:
+            raise RuntimeError("no videos found (collection requests seen: %d)" % len(cands))
+
+        playlist = {
+            "collection": url,
+            "name": url.rstrip("/").split("/")[-1],
+            "updated": int(time.time()),
+            "items": list(items.values()),
+        }
+        with open(PLAYLIST, "w") as fh:
+            json.dump(playlist, fh)
+        self.playlist = playlist
+        return {"videos": len(playlist["items"]), "name": playlist["name"]}
 
     def load_playlist(self):
         if self.playlist is None:
@@ -243,6 +248,16 @@ class Service:
             return {"added": added, "failed": failed,
                     "loggedIn": "sessionid" in names or "sessionid_ss" in names,
                     "cookies": len(names)}
+
+    def login_reset(self):
+        """Forget any existing session so a fresh login can start clean."""
+        with self.lock:
+            if not self.sess:
+                self._new_tab("about:blank")
+            self.browser.call("Network.clearBrowserCookies", {}, session=self.sess, timeout=20)
+            self.browser.call("Network.clearBrowserCache", {}, session=self.sess, timeout=20)
+            self._navigate("https://www.tiktok.com/login?lang=en", settle=6)
+            return {"cleared": True}
 
     def _qr_box(self):
         return self.browser.eval(self.sess, """(() => {
@@ -451,6 +466,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(lambda: SVC.import_cookies(payload.get("cookies") or []))
             except Exception as exc:
                 return self._json(lambda: {"error": str(exc)[:300]})
+        if path == "/login/reset":
+            return self._json(lambda: SVC.login_reset())
         if path == "/login/status":
             return self._json(lambda: SVC.login_status())
         if path == "/login":

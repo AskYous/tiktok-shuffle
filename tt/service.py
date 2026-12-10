@@ -193,33 +193,25 @@ class Service:
             return {"loggedIn": "sessionid" in names or "sessionid_ss" in names, "cookies": len(names)}
 
     def login_qr(self):
-        """Open the TikTok login page and screenshot the QR code so it can be scanned."""
+        """Open the TikTok login page, switch to the QR tab, and screenshot the page."""
         with self.lock:
             if not self.sess:
                 self._new_tab("about:blank")
             self._navigate("https://www.tiktok.com/login?lang=en", settle=5)
-            box = None
-            for _ in range(20):
-                js = """(() => {
-                  const pick = [...document.querySelectorAll('canvas, img, div')]
-                    .map(el => ({ el, r: el.getBoundingClientRect() }))
-                    .filter(x => x.r.width > 120 && x.r.width < 320 && Math.abs(x.r.width - x.r.height) < 12)
-                    .sort((a, b) => b.r.width - a.r.width);
-                  if (!pick.length) return '';
-                  const r = pick[0].r;
-                  return JSON.stringify({ x: r.x, y: r.y, w: r.width, h: r.height });
-                })()"""
-                box = self.browser.eval(self.sess, js, timeout=20)
-                if box:
+            # Switch to the QR entry if the page offers one.
+            for _ in range(6):
+                clicked = self.browser.eval(self.sess, """(() => {
+                  const el = [...document.querySelectorAll('div, a, button, span')]
+                    .find(e => /qr code|code qr/i.test((e.textContent || '').trim()) && e.getBoundingClientRect().width < 400);
+                  if (el) { el.click(); return 'clicked'; }
+                  return '';
+                })()""", timeout=20)
+                self._pump(1.0)
+                if clicked:
                     break
-                self._pump(0.5)
-            if not box:
-                raise RuntimeError("login QR not found on the page")
-            b = json.loads(box)
-            shot = self.browser.call("Page.captureScreenshot", {
-                "format": "png",
-                "clip": {"x": b["x"], "y": b["y"], "width": b["w"], "height": b["h"], "scale": 4},
-            }, session=self.sess, timeout=30)
+            self._pump(1.5)
+            shot = self.browser.call("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False},
+                                     session=self.sess, timeout=30)
             return base64.b64decode(shot["data"])
 
     # ---------- video bytes ----------

@@ -253,6 +253,62 @@ class Service:
                     "loggedIn": "sessionid" in names or "sessionid_ss" in names,
                     "cookies": len(names)}
 
+    def page_text(self):
+        with self.lock:
+            if not self.sess:
+                self._new_tab("about:blank")
+            return {"url": self.browser.eval(self.sess, "location.href", timeout=20),
+                    "text": (self.browser.eval(self.sess, "document.body.innerText.slice(0, 1200)", timeout=20) or "")}
+
+    def click_text(self, label):
+        with self.lock:
+            if not self.sess:
+                self._new_tab("about:blank")
+            box = self.browser.eval(self.sess, """(label => {
+              const cands = [...document.querySelectorAll('div, a, button, span, li')]
+                .filter(e => (e.textContent || '').trim() === label)
+                .map(e => ({ r: e.getBoundingClientRect() }))
+                .filter(x => x.r.width > 0);
+              if (!cands.length) return '';
+              cands.sort((a, b) => a.r.width * a.r.height - b.r.width * b.r.height);
+              const r = cands[0].r;
+              return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+            })(""" + json.dumps(label) + ")", timeout=20)
+            if not box:
+                raise RuntimeError("no element with text " + label)
+            b = json.loads(box)
+            for kind in ("mousePressed", "mouseReleased"):
+                self.browser.call("Input.dispatchMouseEvent", {
+                    "type": kind, "x": b["x"], "y": b["y"], "button": "left", "clickCount": 1,
+                }, session=self.sess, timeout=20)
+            self._pump(1.5)
+            return {"clicked": label}
+
+    def type_text(self, text, submit=True):
+        with self.lock:
+            if not self.sess:
+                self._new_tab("about:blank")
+            self.browser.eval(self.sess, """(t => {
+              const el = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)
+                ? document.activeElement : document.querySelector('input:not([type=hidden])');
+              if (!el) return '';
+              el.focus();
+              const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+              setter.call(el, t);
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              return 'typed';
+            })(""" + json.dumps(text) + ")", timeout=20)
+            self._pump(0.5)
+            if submit:
+                for kind in ("keyDown", "keyUp"):
+                    self.browser.call("Input.dispatchKeyEvent", {
+                        "type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13,
+                        "nativeVirtualKeyCode": 13, "text": "\r",
+                    }, session=self.sess, timeout=20)
+                self._pump(1.5)
+            return {"typed": True}
+
     def login_reset(self):
         """Forget any existing session so a fresh login can start clean."""
         with self.lock:
@@ -467,6 +523,14 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(png)
             return
+        if path == "/click":
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            return self._json(lambda: SVC.click_text(payload.get("text", "")))
+        if path == "/type":
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            return self._json(lambda: SVC.type_text(payload.get("text", ""), payload.get("submit", True)))
         if path == "/playlist":
             length = int(self.headers.get("Content-Length") or 0)
             try:
@@ -487,6 +551,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(lambda: SVC.import_cookies(payload.get("cookies") or []))
             except Exception as exc:
                 return self._json(lambda: {"error": str(exc)[:300]})
+        if path == "/page":
+            return self._json(lambda: SVC.page_text())
         if path == "/login/reset":
             return self._json(lambda: SVC.login_reset())
         if path == "/login/status":

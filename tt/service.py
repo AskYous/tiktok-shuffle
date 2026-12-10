@@ -116,124 +116,134 @@ class Service:
         if not url:
             url = open(COLLECTION_FILE).read().strip()
         if True:
-            if not self.sess:
-                self._new_tab("about:blank")
-            self.browser.events.clear()
-            self._navigate(url, settle=4)
+                if not self.sess:
+                    self._new_tab("about:blank")
+                self.browser.events.clear()
+                self._navigate(url, settle=4)
 
-            signed = None
-            for ev in self.browser.events:
-                if ev.get("method") == "Network.requestWillBeSent":
-                    u = ev["params"]["request"]["url"]
-                    if "/api/collection/item_list/" in u:
-                        signed = u
-            if not signed:
-                self._pump(2)
+                signed = None
                 for ev in self.browser.events:
                     if ev.get("method") == "Network.requestWillBeSent":
                         u = ev["params"]["request"]["url"]
                         if "/api/collection/item_list/" in u:
                             signed = u
-            if not signed:
-                raise RuntimeError("could not capture the collection API request (is the collection URL right and logged in?)")
+                if not signed:
+                    self._pump(2)
+                    for ev in self.browser.events:
+                        if ev.get("method") == "Network.requestWillBeSent":
+                            u = ev["params"]["request"]["url"]
+                            if "/api/collection/item_list/" in u:
+                                signed = u
+                if not signed:
+                    raise RuntimeError("could not capture the collection API request (is the collection URL right and logged in?)")
 
-            items = {}
-            cursor = "0"
-            for _ in range(30):
-                js = f"""(async () => {{
-                  const u = new URL({json.dumps(signed)});
-                  u.searchParams.set('cursor', {json.dumps(cursor)});
-                  u.searchParams.set('count', '30');
-                  const r = await fetch(u.toString(), {{ credentials: 'include' }});
-                  if (!(r.headers.get('content-type') || '').includes('json')) return JSON.stringify({{ error: r.status }});
-                  const j = await r.json();
-                  return JSON.stringify({{ items: (j.itemList || []).map(it => ({{
-                      id: it.id,
-                      url: it.video && it.video.playAddr,
-                      dur: it.video && it.video.duration,
-                      author: it.author && it.author.uniqueId,
-                      desc: (it.desc || '').slice(0, 140)
-                    }})), hasMore: !!j.hasMore, cursor: String(j.cursor) }});
-                }})()"""
-                raw = self.browser.eval(self.sess, js, await_promise=True, timeout=60)
-                data = json.loads(raw)
-                if data.get("error"):
-                    raise RuntimeError(f"collection API said {data['error']}")
-                for it in data["items"]:
-                    if it.get("url"):
-                        items[it["id"]] = it
-                if not data.get("hasMore"):
-                    break
-                cursor = data["cursor"]
+                items = {}
+                cursor = "0"
+                for _ in range(30):
+                    js = f"""(async () => {{
+                      const u = new URL({json.dumps(signed)});
+                      u.searchParams.set('cursor', {json.dumps(cursor)});
+                      u.searchParams.set('count', '30');
+                      const r = await fetch(u.toString(), {{ credentials: 'include' }});
+                      if (!(r.headers.get('content-type') || '').includes('json')) return JSON.stringify({{ error: r.status }});
+                      const j = await r.json();
+                      return JSON.stringify({{ items: (j.itemList || []).map(it => ({{
+                          id: it.id,
+                          url: it.video && it.video.playAddr,
+                          dur: it.video && it.video.duration,
+                          author: it.author && it.author.uniqueId,
+                          desc: (it.desc || '').slice(0, 140)
+                        }})), hasMore: !!j.hasMore, cursor: String(j.cursor) }});
+                    }})()"""
+                    raw = self.browser.eval(self.sess, js, await_promise=True, timeout=60)
+                    data = json.loads(raw)
+                    if data.get("error"):
+                        raise RuntimeError(f"collection API said {data['error']}")
+                    for it in data["items"]:
+                        if it.get("url"):
+                            items[it["id"]] = it
+                    if not data.get("hasMore"):
+                        break
+                    cursor = data["cursor"]
 
-            playlist = {
-                "collection": url,
-                "name": url.rstrip("/").split("/")[-1],
-                "updated": int(time.time()),
-                "items": list(items.values()),
-            }
-            with open(PLAYLIST, "w") as fh:
-                json.dump(playlist, fh)
-            self.playlist = playlist
-            return {"videos": len(playlist["items"]), "name": playlist["name"]}
+                playlist = {
+                    "collection": url,
+                    "name": url.rstrip("/").split("/")[-1],
+                    "updated": int(time.time()),
+                    "items": list(items.values()),
+                }
+                with open(PLAYLIST, "w") as fh:
+                    json.dump(playlist, fh)
+                self.playlist = playlist
+                return {"videos": len(playlist["items"]), "name": playlist["name"]}
 
     def load_playlist(self):
         if self.playlist is None:
-            with open(PLAYLIST) as fh:
-                self.playlist = json.load(fh)
+                with open(PLAYLIST) as fh:
+                    self.playlist = json.load(fh)
         return self.playlist
 
     # ---------- login helpers ----------
     def login_status(self):
         with self.lock:
-            if not self.sess:
-                self._new_tab("about:blank")
-            res = self.browser.call("Network.getCookies", {"urls": ["https://www.tiktok.com"]}, session=self.sess, timeout=20)
-            names = {c["name"] for c in res.get("cookies", [])}
-            return {"loggedIn": "sessionid" in names or "sessionid_ss" in names, "cookies": len(names)}
+                if not self.sess:
+                    self._new_tab("about:blank")
+                res = self.browser.call("Network.getCookies", {"urls": ["https://www.tiktok.com"]}, session=self.sess, timeout=20)
+                names = {c["name"] for c in res.get("cookies", [])}
+                return {"loggedIn": "sessionid" in names or "sessionid_ss" in names, "cookies": len(names)}
 
-    def login_qr(self):
-        """Open the TikTok login page, switch to the QR tab, and screenshot the page."""
+    def _qr_box(self):
+        return self.browser.eval(self.sess, """(() => {
+          const sq = [...document.querySelectorAll('canvas, img, div')]
+            .map(e => e.getBoundingClientRect())
+            .filter(r => r.width > 120 && r.width < 400 && Math.abs(r.width - r.height) < 6);
+          if (!sq.length) return '';
+          sq.sort((a, b) => b.width - a.width);
+          const r = sq[0];
+          return JSON.stringify({ x: r.x, y: r.y, width: r.width, height: r.height });
+        })()""", timeout=20)
+
+    def _click_qr_entry(self):
+        box = self.browser.eval(self.sess, """(() => {
+          const cands = [...document.querySelectorAll('div, a, button, span')]
+            .filter(e => /^use qr code$/i.test((e.textContent || '').trim()))
+            .map(e => ({ r: e.getBoundingClientRect() }))
+            .filter(x => x.r.width > 0);
+          if (!cands.length) return '';
+          cands.sort((a, b) => a.r.width * a.r.height - b.r.width * b.r.height);
+          const r = cands[0].r;
+          return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+        })()""", timeout=20)
+        if not box:
+            return False
+        b = json.loads(box)
+        for kind in ("mousePressed", "mouseReleased"):
+            self.browser.call("Input.dispatchMouseEvent", {
+                "type": kind, "x": b["x"], "y": b["y"], "button": "left", "clickCount": 1,
+            }, session=self.sess, timeout=20)
+        return True
+
+    def login_qr(self, fresh=False):
+        """Screenshot the QR the fetcher tab is showing, so a page can poll it."""
         with self.lock:
             if not self.sess:
                 self._new_tab("about:blank")
-            self._navigate("https://www.tiktok.com/login?lang=en", settle=5)
-            # Click "Use QR code" with a real mouse event; a script click does not always work.
-            for _ in range(8):
-                box = self.browser.eval(self.sess, """(() => {
-                  const cands = [...document.querySelectorAll('div, a, button, span')]
-                    .filter(e => /^use qr code$/i.test((e.textContent || '').trim()))
-                    .map(e => ({ r: e.getBoundingClientRect() }))
-                    .filter(x => x.r.width > 0);
-                  if (!cands.length) return '';
-                  cands.sort((a, b) => a.r.width * a.r.height - b.r.width * b.r.height);
-                  const r = cands[0].r;
-                  return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
-                })()""", timeout=20)
+            current = str(self.browser.eval(self.sess, "location.pathname", timeout=20) or "")
+            if fresh or not current.startswith("/login"):
+                self._navigate("https://www.tiktok.com/login?lang=en", settle=5)
+            box = self._qr_box()
+            for _ in range(6):
                 if box:
-                    b = json.loads(box)
-                    for kind in ("mousePressed", "mouseReleased"):
-                        self.browser.call("Input.dispatchMouseEvent", {
-                            "type": kind, "x": b["x"], "y": b["y"], "button": "left", "clickCount": 1,
-                        }, session=self.sess, timeout=20)
                     break
+                self._click_qr_entry()
                 self._pump(1.0)
-            self._pump(2.0)
-            # Crop tight on the QR itself so it scans reliably from a screenshot.
-            box = self.browser.eval(self.sess, """(() => {
-              const sq = [...document.querySelectorAll('canvas, img, div')]
-                .map(e => e.getBoundingClientRect())
-                .filter(r => r.width > 120 && r.width < 400 && Math.abs(r.width - r.height) < 6);
-              if (!sq.length) return '';
-              sq.sort((a, b) => b.width - a.width);
-              const r = sq[0];
-              return JSON.stringify({ x: r.x, y: r.y, width: r.width, height: r.height });
-            })()""", timeout=20)
-            params = {"format": "png", "captureBeyondViewport": False}
-            if box:
-                b2 = json.loads(box)
-                params["clip"] = {"x": b2["x"] - 8, "y": b2["y"] - 8,
-                                  "width": b2["width"] + 16, "height": b2["height"] + 16, "scale": 3}
+                box = self._qr_box()
+            if not box:
+                raise RuntimeError("QR not visible on the login page")
+            b = json.loads(box)
+            params = {"format": "png", "captureBeyondViewport": False, "clip": {
+                "x": max(0, b["x"] - 8), "y": max(0, b["y"] - 8),
+                "width": b["width"] + 16, "height": b["height"] + 16, "scale": 3}}
             shot = self.browser.call("Page.captureScreenshot", params, session=self.sess, timeout=30)
             return base64.b64decode(shot["data"])
 
@@ -369,6 +379,34 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path == "/login/status":
             return self._json(lambda: SVC.login_status())
+        if path == "/login":
+            page = b'''<!doctype html><meta charset="utf-8"><title>TikTok login</title>
+<style>body{margin:0;background:#111;color:#eee;font:14px -apple-system,system-ui,sans-serif;display:grid;place-content:center;gap:10px;text-align:center}
+img{width:420px;height:420px;object-fit:contain;background:#fff;border-radius:12px}</style>
+<p>Scan with the TikTok app (profile \u2192 scan). The code refreshes itself.</p>
+<img id="q" src="/login/qr.png">
+<script>setInterval(()=>{document.getElementById('q').src='/login/qr.png?t='+Date.now()},4000)</script>'''
+            body = page
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/login/qr.png":
+            fresh = "fresh=1" in self.path
+            try:
+                png = SVC.login_qr(fresh=fresh)
+            except Exception as exc:
+                return self._json(lambda: {"error": str(exc)[:300]})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(png)
+            return
         if path == "/login/qr":
             try:
                 png = SVC.login_qr()

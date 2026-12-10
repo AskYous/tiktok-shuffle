@@ -197,7 +197,6 @@ class Service:
         with self.lock:
             if not self.sess:
                 self._new_tab("about:blank")
-            self._navigate("https://www.tiktok.com/", settle=3)
             added = 0
             failed = 0
             for c in cookies:
@@ -221,8 +220,11 @@ class Service:
                         failed += 1
                 except Exception:
                     failed += 1
-            status = self.login_status()
-            return {"added": added, "failed": failed, **status}
+            res = self.browser.call("Network.getCookies", {"urls": ["https://www.tiktok.com"]}, session=self.sess, timeout=20)
+            names = {c["name"] for c in res.get("cookies", [])}
+            return {"added": added, "failed": failed,
+                    "loggedIn": "sessionid" in names or "sessionid_ss" in names,
+                    "cookies": len(names)}
 
     def _qr_box(self):
         return self.browser.eval(self.sess, """(() => {

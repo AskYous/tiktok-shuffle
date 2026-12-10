@@ -198,18 +198,25 @@ class Service:
             if not self.sess:
                 self._new_tab("about:blank")
             self._navigate("https://www.tiktok.com/login?lang=en", settle=5)
-            # Switch to the QR entry if the page offers one.
-            for _ in range(6):
-                clicked = self.browser.eval(self.sess, """(() => {
+            # Click "Use QR code" with a real mouse event; a script click does not always work.
+            for _ in range(8):
+                box = self.browser.eval(self.sess, """(() => {
                   const el = [...document.querySelectorAll('div, a, button, span')]
-                    .find(e => /^use qr code$/i.test((e.textContent || '').trim()) || /use qr code/i.test((e.getAttribute('aria-label') || '')));
-                  if (el) { el.click(); return 'clicked'; }
-                  return '';
+                    .find(e => /use qr code/i.test((e.textContent || '').trim()));
+                  if (!el) return '';
+                  const r = el.getBoundingClientRect();
+                  if (!r.width) return '';
+                  return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
                 })()""", timeout=20)
-                self._pump(1.0)
-                if clicked:
+                if box:
+                    b = json.loads(box)
+                    for kind in ("mousePressed", "mouseReleased"):
+                        self.browser.call("Input.dispatchMouseEvent", {
+                            "type": kind, "x": b["x"], "y": b["y"], "button": "left", "clickCount": 1,
+                        }, session=self.sess, timeout=20)
                     break
-            self._pump(1.5)
+                self._pump(1.0)
+            self._pump(2.0)
             shot = self.browser.call("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False},
                                      session=self.sess, timeout=30)
             return base64.b64decode(shot["data"])

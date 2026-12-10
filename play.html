@@ -89,6 +89,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const video = $('v'), bar = $('bar'), spinner = $('spinner'), progress = $('progress').firstElementChild;
+  video.muted = true;
   let items = [], order = [], pos = 0, muted = true, barTimer = null, toastTimer = null;
 
   const shuffle = (arr) => {
@@ -172,7 +173,6 @@
   stage.addEventListener('pointerup', (e) => {
     const dy = e.clientY - sy, dx = e.clientX - sx, dt = Date.now() - t0;
     if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > Math.max(40, innerHeight * 0.05) && dt < 900) {
-      if (muted) setMuted(false);
       dy < 0 ? next() : prev();
       return;
     }
@@ -188,7 +188,6 @@
     wheelAcc += e.deltaY;
     if (Date.now() < wheelLock) return;
     if (Math.abs(wheelAcc) > 60) {
-      if (muted) setMuted(false);
       wheelAcc > 0 ? next() : prev();
       wheelAcc = 0;
       wheelLock = Date.now() + 450;

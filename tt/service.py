@@ -644,6 +644,32 @@ img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;bac
             length = int(self.headers.get("Content-Length") or 0)
             payload = json.loads(self.rfile.read(length) or b"{}")
             return self._json(lambda: SVC.type_text(payload.get("text", ""), payload.get("submit", True)))
+        if path == "/collections":
+            length = int(self.headers.get("Content-Length") or 0)
+
+            def save():
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                incoming = payload.get("items") or []
+                try:
+                    known = json.load(open(COLLECTIONS_FILE))
+                except Exception:
+                    known = []
+                by_url = {k["url"]: k for k in known}
+                for it in incoming:
+                    url = it.get("url")
+                    if not url:
+                        continue
+                    prev = by_url.get(url, {})
+                    by_url[url] = {"name": it.get("name") or prev.get("name") or "",
+                                   "url": url,
+                                   "videos": it.get("videos") or prev.get("videos") or 0,
+                                   "updated": prev.get("updated") or 0}
+                items = sorted(by_url.values(), key=lambda k: -(k.get("updated") or 0))
+                with open(COLLECTIONS_FILE, "w") as fh:
+                    json.dump(items, fh)
+                return {"saved": len(items)}
+
+            return self._json(save)
         if path == "/playlist":
             length = int(self.headers.get("Content-Length") or 0)
             try:

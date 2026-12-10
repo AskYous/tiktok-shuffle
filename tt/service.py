@@ -560,7 +560,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/login":
             page = b'''<!doctype html><meta charset="utf-8"><title>TikTok login</title>
 <style>body{margin:0;background:#111;color:#eee;font:14px -apple-system,system-ui,sans-serif;display:grid;place-content:center;gap:10px;text-align:center}
-img{width:420px;height:420px;object-fit:contain;background:#fff;border-radius:12px}</style>
+body{padding:16px}
+img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;background:#fff;border-radius:12px}</style>
 <p>Scan with the TikTok app (profile \u2192 scan). The code refreshes itself.</p>
 <img id="q" src="/login/qr.png">
 <script>setInterval(()=>{document.getElementById('q').src='/login/qr.png?t='+Date.now()},4000)</script>'''

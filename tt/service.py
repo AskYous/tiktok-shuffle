@@ -246,6 +246,7 @@ class Service:
                         play = (it.get("video") or {}).get("playAddr")
                         if vid and play:
                             items[vid] = {"id": vid, "url": play,
+                                          "created": it.get("createTime"),
                                           "dur": (it.get("video") or {}).get("duration"),
                                           "author": (it.get("author") or {}).get("uniqueId"),
                                           "desc": (it.get("desc") or "")[:140]}
@@ -496,6 +497,48 @@ class Service:
             shot = self.browser.call("Page.captureScreenshot", {"format": "png"}, session=self.sess, timeout=30)
             return base64.b64decode(shot["data"]), info
 
+    def cookies(self, force=False):
+        """Copy the logged-in browser's cookies so we can talk to the CDN directly."""
+        now = time.time()
+        if not force and getattr(self, "_cookies", None) and now - self._cookies_at < 900:
+            return self._cookies
+        with self.lock:
+            if not self.sess:
+                self._new_tab("about:blank")
+            res = self.browser.call("Network.getCookies", {"urls": ["https://www.tiktok.com"]},
+                                    session=self.sess, timeout=20)
+        self._cookies = "; ".join(f"{c['name']}={c['value']}" for c in res.get("cookies", []))
+        self._cookies_at = now
+        return self._cookies
+
+    def stream_video(self, vid, range_header=None):
+        """Proxy the CDN response straight through, honouring Range, so playback starts fast."""
+        playlist = self.load_playlist()
+        item = next((i for i in playlist["items"] if i["id"] == vid), None)
+        if not item:
+            raise KeyError(vid)
+        last = None
+        for attempt in (0, 1):
+            cookie = self.cookies(force=attempt > 0)
+            headers = {
+                "Cookie": cookie,
+                "Referer": "https://www.tiktok.com/",
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                              "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+                "Accept": "*/*",
+            }
+            if range_header:
+                headers["Range"] = range_header
+            try:
+                req = urllib.request.Request(item["url"], headers=headers)
+                return urllib.request.urlopen(req, timeout=60)
+            except urllib.error.HTTPError as exc:
+                last = exc
+                if exc.code in (401, 403) and attempt == 0:
+                    continue
+                raise
+        raise last
+
     def log_event(self, entry):
         entry = dict(entry)
         entry["ts"] = int(time.time())
@@ -654,7 +697,13 @@ class Handler(SimpleHTTPRequestHandler):
             vid = path[6:]
 
             def warm():
-                SVC.video(vid)
+                # Pull just the head of the file: warms the CDN edge without a full download.
+                try:
+                    resp = SVC.stream_video(vid, "bytes=0-524287")
+                    resp.read(262144)
+                    resp.close()
+                except Exception:
+                    pass
                 return {"ok": True, "id": vid}
 
             return self._json(warm)
@@ -851,45 +900,47 @@ img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;bac
             self.wfile.write(body)
 
     def _video(self, vid):
+        rng = self.headers.get("Range")
         try:
-            data = SVC.video(vid)
+            resp = SVC.stream_video(vid, rng)
         except Exception as exc:
-            body = json.dumps({"error": str(exc)[:400]}).encode()
+            body = json.dumps({"error": str(exc)[:300]}).encode()
             self.send_response(502)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
             return
-        rng = self.headers.get("Range") or ""
-        start = 0
-        end = len(data) - 1
-        partial = False
-        if rng.startswith("bytes="):
+        try:
+            status = getattr(resp, "status", 200)
+            length = resp.headers.get("Content-Length")
+            ctype = resp.headers.get("Content-Type") or "video/mp4"
+            crange = resp.headers.get("Content-Range")
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            if length:
+                self.send_header("Content-Length", length)
+            if crange:
+                self.send_header("Content-Range", crange)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            sent = 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                sent += len(chunk)
+            SVC.log_event({"kind": "proxy", "id": vid, "bytes": sent, "range": rng or ""})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
             try:
-                spec = rng.split("=", 1)[1].split(",")[0]
-                a, _, b = spec.partition("-")
-                if a:
-                    start = int(a)
-                    end = int(b) if b else end
-                elif b:
-                    start = max(0, len(data) - int(b))
-                start = max(0, min(start, len(data) - 1))
-                end = max(start, min(end, len(data) - 1))
-                partial = True
+                resp.close()
             except Exception:
-                partial = False
-        chunk = data[start:end + 1]
-        self.send_response(206 if partial else 200)
-        self.send_header("Content-Type", "video/mp4")
-        self.send_header("Content-Length", str(len(chunk)))
-        self.send_header("Accept-Ranges", "bytes")
-        if partial:
-            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.end_headers()
-        self.wfile.write(chunk)
+                pass
 
 
 def main():

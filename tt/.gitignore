@@ -4,3 +4,5 @@ service.log
 playlist.json
 collection.url
 __pycache__/
+collections.json
+plays.log

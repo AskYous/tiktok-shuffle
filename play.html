@@ -23,20 +23,28 @@
 
   #bar {
     position: absolute; left: 0; right: 0; top: 0; z-index: 5;
-    display: flex; align-items: center; gap: 10px;
-    padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    display: flex; align-items: center; gap: 8px;
+    padding: calc(8px + env(safe-area-inset-top)) 10px 8px;
     background: linear-gradient(#000c, #0000);
     font-size: 12px; transition: opacity .25s ease;
+    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
   }
+  #bar::-webkit-scrollbar { display: none; }
+  #bar button { flex: 0 0 auto; }
+  #bar select { flex: 0 1 auto; min-width: 0; max-width: 46vw; text-overflow: ellipsis; }
   #bar.hidden { opacity: 0; pointer-events: none; }
   #bar .grow { flex: 1; }
   #bar button {
     background: #ffffff1a; color: #fff; border: 1px solid #ffffff26; border-radius: 999px;
     padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
   }
+  #bar::-webkit-scrollbar { display: none; }
+  #bar button { flex: 0 0 auto; }
   #bar button:active { background: #ffffff33; }
   #bar select {
-    max-width: 34vw; background: #ffffff1a; color: #fff; border: 1px solid #ffffff26;
+    flex: 0 1 auto; min-width: 0; max-width: 44vw; text-overflow: ellipsis;
+    max-width: 44vw; background: #ffffff1a; color: #fff; border: 1px solid #ffffff26;
     border-radius: 999px; padding: 6px 8px; font-size: 12px; appearance: none;
   }
 
@@ -86,7 +94,7 @@
   <video id="v" playsinline preload="auto"></video>
   <div id="spinner"></div>
   <div id="bar" class="hidden">
-    <button id="shuffle">⇄ Shuffle</button>
+    <button id="shuffle" title="shuffle">⇄</button>
     <button id="play" title="play/pause">⏸</button>
     <button id="mute" title="mute">🔇</button>
     <button id="prev">‹</button>

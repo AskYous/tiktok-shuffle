@@ -94,6 +94,7 @@
     <select id="coll" title="collection"></select>
     <button id="add">＋</button>
     <button id="refresh" title="check for new videos">⟳</button>
+    <button id="open" title="open in TikTok">↗</button>
     <span class="grow"></span>
     <span id="counter">0/0</span>
   </div>
@@ -283,6 +284,18 @@
   });
   video.addEventListener('loadedmetadata', () => { scrub.value = '0'; });
   scrub.addEventListener('click', (e) => e.stopPropagation());
+
+  $('open').onclick = (e) => {
+    e.stopPropagation();
+    const item = items.byId && items.byId[order[pos]];
+    const id = order[pos];
+    const author = item && item.author;
+    const url = author
+      ? `https://www.tiktok.com/@${author}/video/${id}`
+      : `https://www.tiktok.com/video/${id}`;
+    logEvent({ event: 'open_external', id });
+    window.location.href = url;
+  };
 
   $('refresh').onclick = async (e) => {
     e.stopPropagation();

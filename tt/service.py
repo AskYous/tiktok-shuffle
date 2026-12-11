@@ -13,6 +13,7 @@ import base64
 import subprocess
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -179,10 +180,19 @@ class Service:
         for _ in range(10):
             self._pump(1.0)
         if favorites:
-            for _ in range(3):
-                if click_tab("Favorites"):
+            on_favorites = False
+            for _ in range(6):
+                click_tab("Favorites")
+                for _ in range(8):
+                    self._pump(0.8)
+                    txt = self.browser.eval(self.sess, "document.body.innerText.slice(0, 600)", timeout=20) or ""
+                    if re.search(r"Collections\s+\d+", txt) or re.search(r"Posts\s+\d+", txt):
+                        on_favorites = True
+                        break
+                if on_favorites:
                     break
-                self._pump(1.0)
+            if not on_favorites:
+                raise RuntimeError("could not open the Favorites tab (still on the profile)")
 
         known = set()
         if delta:
@@ -215,6 +225,9 @@ class Service:
                         continue
                     u = ev["params"]["response"]["url"]
                     if "item_list" not in u:
+                        continue
+                    if favorites and "/api/collection/" in u:
+                        # a leftover response from the collection page we came from
                         continue
                     rid = ev["params"]["requestId"]
                     if rid in seen:

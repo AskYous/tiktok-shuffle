@@ -32,7 +32,7 @@ PLAYLIST = os.path.join(DATA_DIR, "playlist.json")
 COLLECTION_FILE = os.environ.get("COLLECTION_FILE") or os.path.join(DATA_DIR, "collection.url")
 COLLECTIONS_FILE = os.path.join(DATA_DIR, "collections.json")
 PLAY_LOG = os.path.join(DATA_DIR, "plays.log")
-CACHE_LIMIT = 3
+CACHE_LIMIT = 6
 
 
 class Stale(Exception):
@@ -526,8 +526,11 @@ class Service:
             try:
                 data = self._fetch_media(item["url"])
             except Stale:
-                # playAddr signatures expire after a few hours; refresh the collection and retry.
-                self.sync_locked()
+                # playAddr signatures expire after a few hours; refresh in the background and
+                # tell the player to come back, instead of blocking it for the whole re-sync.
+                self._refresh_needed = True
+                self.sync_async()
+                raise
                 playlist = self.load_playlist()
                 item = next((i for i in playlist["items"] if i["id"] == vid), None)
                 if not item:

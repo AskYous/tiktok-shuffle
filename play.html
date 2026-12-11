@@ -163,6 +163,7 @@
     const p = video.play();
     if (p && p.catch) p.catch(() => {});
     prefetch(pos + 1);
+    prefetch(pos + 2);
   }
 
   const next = () => play(pos + 1);
@@ -171,6 +172,7 @@
   video.addEventListener('canplay', () => { spinner.style.display = 'none'; });
   video.addEventListener('waiting', () => { spinner.style.display = 'block'; });
   video.addEventListener('playing', () => {
+    retries = 0;
     spinner.style.display = 'none';
     if (!video.muted) $('tap').classList.remove('show');
     if (loadLoggedFor !== order[pos]) {
@@ -178,9 +180,19 @@
       logEvent({ event: 'loaded', id: order[pos], ms: Date.now() - loadStartedAt });
     }
   });
+  let retries = 0;
   video.addEventListener('error', () => {
     logEvent({ event: 'error', id: order[pos], code: video.error && video.error.code,
                ms: Date.now() - loadStartedAt, src: video.currentSrc.slice(-40) });
+    spinner.style.display = 'block';
+    if (retries < 6) {
+      // Usually an expired link: the service is refreshing the collection behind us.
+      retries += 1;
+      toast('Refreshing link…', 3000);
+      setTimeout(() => play(pos), 6000);
+      return;
+    }
+    retries = 0;
     spinner.style.display = 'none';
     toast('Skipping unavailable video', 900);
     setTimeout(next, 700);

@@ -249,6 +249,11 @@
     list: '<svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z"/></svg>',
   };
 
+  // keep the toolbar up while the pointer is over it
+  bar.addEventListener('pointerenter', () => clearTimeout(barTimer));
+  bar.addEventListener('pointerleave', () => { showBar(); });
+  bar.addEventListener('pointerdown', (e) => { e.stopPropagation(); clearTimeout(barTimer); });
+
   const syncControls = () => {
     $('play').innerHTML = video.paused ? ICON.play : ICON.pause;
     $('mute').innerHTML = video.muted ? ICON.mute : ICON.sound;

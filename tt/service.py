@@ -498,18 +498,34 @@ class Service:
             return base64.b64decode(shot["data"]), info
 
     def cookies(self, force=False):
-        """Copy the logged-in browser's cookies so we can talk to the CDN directly."""
+        """Copy the logged-in browser's cookies so we can talk to the CDN directly.
+
+        Never let this block playback: if a sync is holding the lock, use the cookies we
+        already have rather than making the user wait behind a scrape.
+        """
         now = time.time()
-        if not force and getattr(self, "_cookies", None) and now - self._cookies_at < 900:
+        if not force and getattr(self, "_cookies", None) and now - self._cookies_at < 1800:
             return self._cookies
-        with self.lock:
-            if not self.sess:
-                self._new_tab("about:blank")
-            res = self.browser.call("Network.getCookies", {"urls": ["https://www.tiktok.com"]},
-                                    session=self.sess, timeout=20)
-        self._cookies = "; ".join(f"{c['name']}={c['value']}" for c in res.get("cookies", []))
-        self._cookies_at = now
-        return self._cookies
+        got = False
+        try:
+            got = self.lock.acquire(timeout=3)
+            if got:
+                if not self.sess:
+                    self._new_tab("about:blank")
+                res = self.browser.call("Network.getCookies", {"urls": ["https://www.tiktok.com"]},
+                                        session=self.sess, timeout=20)
+                cookie = "; ".join(f"{c['name']}={c['value']}" for c in res.get("cookies", []))
+                if cookie:
+                    self._cookies = cookie
+                    self._cookies_at = now
+        except Exception:
+            pass
+        finally:
+            if got:
+                self.lock.release()
+        if self._cookies:
+            return self._cookies
+        raise RuntimeError("cookies not ready yet")
 
     def stream_video(self, vid, range_header=None):
         """Proxy the CDN response straight through, honouring Range, so playback starts fast."""

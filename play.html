@@ -458,14 +458,18 @@
 
   async function selectCollection(url) {
     closeSheet();
-    toast('Switching collection…', 5000);
+    toast('Switching collection…', 6000);
     await fetch('/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
-    for (let i = 0; i < 90; i++) {
+    // wait until the served playlist is actually the one we asked for
+    for (let i = 0; i < 300; i++) {
       await new Promise((r) => setTimeout(r, 2000));
-      const st = await (await fetch('/sync/status', { cache: 'no-store' })).json();
-      if (!st.running) break;
+      try {
+        const pl = await (await fetch('/playlist.json', { cache: 'no-store' })).json();
+        if (pl.collection === url) break;
+      } catch (e) {}
     }
     await boot();
+    toast('Collection loaded');
   }
 
   async function addCollection() {

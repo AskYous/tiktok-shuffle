@@ -119,6 +119,27 @@ class Service:
         with self.lock:
             return self._sync_inner(delta=delta)
 
+    def select_collection(self, url):
+        """Remember the choice and make sure a sync for it actually happens.
+
+        If a sync is already running, wait for it and then sync the new collection,
+        instead of silently doing nothing.
+        """
+        with open(COLLECTION_FILE, "w") as fh:
+            fh.write(url)
+
+        def run():
+            deadline = time.time() + 900
+            while self.sync_state["running"] and time.time() < deadline:
+                time.sleep(2)
+            try:
+                self.sync()
+            except Exception as exc:
+                self.sync_state["error"] = str(exc)[:300]
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"selected": url}
+
     def sync_async(self, delta=False):
         if self.sync_state["running"]:
             return {"started": False, **self.sync_state}
@@ -824,10 +845,7 @@ img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;bac
                 url = (payload.get("url") or "").strip()
                 if "/collection/" not in url and not url.rstrip("/").endswith("/favorites"):
                     raise ValueError("that is not a collection link")
-                with open(COLLECTION_FILE, "w") as fh:
-                    fh.write(url)
-                SVC.sync_async()
-                return {"selected": url}
+                return SVC.select_collection(url)
 
             return self._json(select)
         if path == "/event":

@@ -12,78 +12,137 @@
 <meta name="apple-mobile-web-app-title" content="Shuffle" />
 <title>Shuffle</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: dark;
+    --red: #fe2c55;
+    --glass: rgba(22, 22, 24, 0.62);
+    --stroke: rgba(255, 255, 255, 0.14);
+    --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
     margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff;
-    font-family: -apple-system, system-ui, sans-serif; overscroll-behavior: none;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    overscroll-behavior: none; user-select: none; -webkit-user-select: none;
   }
-  #stage { position: fixed; inset: 0; }
-  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #stage { position: fixed; inset: 0; overflow: hidden; }
+  video {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000;
+    transition: transform .28s var(--ease), opacity .28s var(--ease);
+  }
+  video.leaving-up { transform: translateY(-6%) scale(0.96); opacity: 0; }
+  video.leaving-down { transform: translateY(6%) scale(0.96); opacity: 0; }
 
+  /* top bar */
   #bar {
-    position: absolute; left: 0; right: 0; top: 0; z-index: 5;
-    display: flex; align-items: center; gap: 8px;
-    padding: calc(8px + env(safe-area-inset-top)) 10px 8px;
-    background: linear-gradient(#000c, #0000);
-    font-size: 12px; transition: opacity .25s ease;
+    position: absolute; left: 8px; right: 8px; top: calc(8px + env(safe-area-inset-top));
+    z-index: 6; display: flex; align-items: center; gap: 6px;
+    padding: 6px 8px; border-radius: 18px;
+    background: var(--glass); border: 1px solid var(--stroke);
+    -webkit-backdrop-filter: blur(18px) saturate(150%); backdrop-filter: blur(18px) saturate(150%);
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
     flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
     -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    transition: opacity .22s var(--ease), transform .22s var(--ease);
   }
   #bar::-webkit-scrollbar { display: none; }
-  #bar button { flex: 0 0 auto; }
-  #bar select { flex: 0 1 auto; min-width: 0; max-width: 46vw; text-overflow: ellipsis; }
-  #bar.hidden { opacity: 0; pointer-events: none; }
-  #bar .grow { flex: 1; }
+  #bar.hidden { opacity: 0; transform: translateY(-14px); pointer-events: none; }
   #bar button {
-    background: #ffffff1a; color: #fff; border: 1px solid #ffffff26; border-radius: 999px;
-    padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
+    flex: 0 0 auto; width: 38px; height: 34px; display: grid; place-items: center;
+    background: rgba(255, 255, 255, 0.08); color: #fff; border: 1px solid transparent;
+    border-radius: 12px; font-size: 15px; line-height: 1; cursor: pointer;
+    transition: background .15s var(--ease), transform .1s var(--ease);
   }
-  #bar::-webkit-scrollbar { display: none; }
-  #bar button { flex: 0 0 auto; }
-  #bar button:active { background: #ffffff33; }
-  #bar select {
-    flex: 0 1 auto; min-width: 0; max-width: 44vw; text-overflow: ellipsis;
-    max-width: 44vw; background: #ffffff1a; color: #fff; border: 1px solid #ffffff26;
-    border-radius: 999px; padding: 6px 8px; font-size: 12px; appearance: none;
+  #bar button:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.94); }
+  #bar button.primary { background: var(--red); }
+  #bar .pill {
+    flex: 0 1 auto; min-width: 0; max-width: 42vw;
+    height: 34px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--stroke);
+    background: rgba(255, 255, 255, 0.08); color: #fff; font-size: 12px; font-weight: 600;
+    text-overflow: ellipsis; appearance: none;
   }
+  #bar .count { flex: 0 0 auto; font-size: 11px; opacity: .62; padding: 0 4px; letter-spacing: .02em; }
 
-  #meta { position: absolute; left: 12px; bottom: calc(26px + env(safe-area-inset-bottom)); z-index: 4;
-    font-size: 12px; color: #fff; text-shadow: 0 1px 6px #000; opacity: .8; pointer-events: none; }
-
-  #progress { position: absolute; left: 0; right: 0; bottom: env(safe-area-inset-bottom); height: 3px; background: #ffffff22; z-index: 4; }
+  /* bottom info + progress */
+  #meta {
+    position: absolute; left: 0; right: 0; bottom: calc(18px + env(safe-area-inset-bottom));
+    z-index: 5; padding: 34px 16px 10px; pointer-events: none;
+    background: linear-gradient(to top, rgba(0,0,0,.78), rgba(0,0,0,0));
+    transition: opacity .22s var(--ease);
+  }
+  #meta .who { font-size: 13px; font-weight: 700; letter-spacing: .01em; }
+  #meta .desc {
+    margin-top: 3px; font-size: 12px; line-height: 1.35; opacity: .78;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  #rail { position: absolute; left: 0; right: 0; bottom: env(safe-area-inset-bottom); height: 22px; z-index: 6; }
+  #progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255,255,255,.16); }
+  #progress > i { display: block; height: 100%; width: 0; background: var(--red); }
   #scrub {
-    position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) - 6px);
-    width: 100%; height: 16px; margin: 0; z-index: 5; appearance: none; background: transparent;
+    position: absolute; inset: 0; width: 100%; height: 22px; margin: 0; appearance: none;
+    background: transparent; z-index: 7;
   }
-  #scrub::-webkit-slider-runnable-track { height: 3px; background: transparent; }
+  #scrub::-webkit-slider-runnable-track { height: 2px; background: transparent; }
   #scrub::-webkit-slider-thumb {
-    appearance: none; width: 14px; height: 14px; margin-top: -5.5px; border-radius: 50%;
-    background: #fe2c55; border: 2px solid #fff;
+    appearance: none; width: 13px; height: 13px; margin-top: -6px; border-radius: 50%;
+    background: #fff; box-shadow: 0 0 0 3px rgba(254,44,85,.5); opacity: 0; transition: opacity .2s var(--ease);
   }
-  #progress > i { display: block; height: 100%; width: 0; background: #fe2c55; }
+  #stage.touched #scrub::-webkit-slider-thumb { opacity: 1; }
+
+  /* loading + flash */
+  #spinner {
+    position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px;
+    border-radius: 50%; border: 2.5px solid rgba(255,255,255,.18); border-top-color: var(--red);
+    animation: spin .85s linear infinite; z-index: 4; display: none;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #flash {
+    position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px;
+    border-radius: 50%; background: rgba(0,0,0,.45); backdrop-filter: blur(6px);
+    display: grid; place-items: center; font-size: 28px; opacity: 0; z-index: 5;
+    transition: opacity .18s var(--ease), transform .18s var(--ease); pointer-events: none;
+  }
+  #flash.show { opacity: 1; transform: scale(1.06); }
 
   #toast {
-    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-    z-index: 6; padding: 12px 18px; border-radius: 999px; background: #000000b3;
-    font-size: 14px; font-weight: 600; text-align: center; pointer-events: none;
-    opacity: 0; transition: opacity .2s ease;
+    position: absolute; left: 50%; top: calc(50% + 64px); transform: translateX(-50%);
+    z-index: 8; padding: 8px 14px; border-radius: 999px;
+    background: var(--glass); border: 1px solid var(--stroke); backdrop-filter: blur(14px);
+    font-size: 12.5px; font-weight: 600; white-space: nowrap; opacity: 0;
+    transition: opacity .2s var(--ease); pointer-events: none;
   }
   #toast.show { opacity: 1; }
 
-  #spinner {
-    position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px;
-    border: 3px solid #ffffff33; border-top-color: #fe2c55; border-radius: 50%;
-    animation: spin .9s linear infinite; z-index: 3; display: none;
+  #sound {
+    position: absolute; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom));
+    transform: translateX(-50%); z-index: 8; padding: 10px 16px; border-radius: 999px;
+    background: var(--red); color: #fff; border: 0; font-size: 12.5px; font-weight: 700;
+    box-shadow: 0 10px 26px rgba(254,44,85,.4); display: none;
   }
-  @keyframes spin { to { transform: rotate(360deg); } }
+  #sound.show { display: block; }
 
-  #tap {
-    position: absolute; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-    z-index: 6; padding: 10px 16px; border-radius: 999px; background: #fe2c55; color: #fff;
-    font-size: 13px; font-weight: 700; border: 0; display: none;
+  /* collection sheet */
+  #sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 9; max-height: 70%;
+    display: flex; flex-direction: column;
+    background: rgba(18,18,20,.96); backdrop-filter: blur(24px);
+    border-top: 1px solid var(--stroke); border-radius: 22px 22px 0 0;
+    transform: translateY(101%); transition: transform .28s var(--ease);
+    padding-bottom: env(safe-area-inset-bottom);
   }
-  #tap.show { display: block; }
+  #sheet.open { transform: translateY(0); }
+  #sheet header { padding: 12px 16px 6px; font-size: 13px; font-weight: 700; letter-spacing: .02em; opacity: .8; }
+  #sheet .list { overflow-y: auto; padding: 0 8px 12px; }
+  #sheet button.row {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 12px 12px;
+    background: transparent; border: 0; border-radius: 14px; color: #fff; font-size: 14px; text-align: left;
+  }
+  #sheet button.row:active { background: rgba(255,255,255,.08); }
+  #sheet .row .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sheet .row .c { font-size: 11px; opacity: .55; }
+  #sheet .row.active .n { color: var(--red); font-weight: 700; }
+  #scrim { position: absolute; inset: 0; z-index: 8; background: rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: opacity .25s var(--ease); }
+  #scrim.open { opacity: 1; pointer-events: auto; }
 
   #empty { position: absolute; inset: 0; display: none; place-content: center; text-align: center; padding: 24px; }
   #empty.show { display: grid; }
@@ -93,38 +152,51 @@
 <main id="stage">
   <video id="v" playsinline preload="auto"></video>
   <div id="spinner"></div>
+  <div id="flash"></div>
+
   <div id="bar" class="hidden">
-    <button id="shuffle" title="shuffle">⇄</button>
-    <button id="play" title="play/pause">⏸</button>
+    <button id="play" class="primary" title="play">⏸</button>
     <button id="mute" title="mute">🔇</button>
-    <button id="prev">‹</button>
-    <button id="next">›</button>
-    <select id="coll" title="collection"></select>
-    <button id="add">＋</button>
+    <button id="prev" title="previous">‹</button>
+    <button id="next" title="next">›</button>
+    <button id="shuffle" title="shuffle">⇄</button>
+    <button id="coll" class="pill">Collection ▾</button>
     <button id="refresh" title="check for new videos">⟳</button>
     <button id="open" title="open in TikTok">↗</button>
-    <span class="grow"></span>
-    <span id="counter">0/0</span>
+    <span class="count"><span id="counter">0/0</span></span>
   </div>
-  <div id="meta"></div>
-  <div id="progress"><i></i></div>
-  <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="seek" />
+
+  <div id="meta"><div class="who" id="who"></div><div class="desc" id="desc"></div></div>
+  <div id="rail">
+    <div id="progress"><i></i></div>
+    <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="seek" />
+  </div>
+
   <div id="toast"></div>
-  <button id="tap">Tap for sound</button>
-  <div id="empty"><p>No playlist. Run <code>/sync</code> on the service first.</p></div>
+  <button id="sound">Tap for sound</button>
+
+  <div id="scrim"></div>
+  <section id="sheet" aria-label="collections">
+    <header>Pick a collection</header>
+    <div class="list" id="sheetList"></div>
+  </section>
+
+  <div id="empty"><p>No playlist yet.</p></div>
 </main>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
   const video = $('v'), bar = $('bar'), spinner = $('spinner'), progress = $('progress').firstElementChild;
+  const stage = $('stage'), sheet = $('sheet'), scrim = $('scrim');
   video.muted = true;
-  let items = [], order = [], pos = 0, muted = true, barTimer = null, toastTimer = null;
-  let loadStartedAt = 0, loadLoggedFor = null;
+
+  let items = [], order = [], pos = 0, muted = true;
+  let barTimer = null, toastTimer = null, flashTimer = null;
+  let loadStartedAt = 0, loadLoggedFor = null, retries = 0, dragging = false;
 
   const logEvent = (payload) => {
     try {
-      const q = new URLSearchParams(payload).toString();
-      fetch('/event?' + q, { cache: 'no-store', keepalive: true }).catch(() => {});
+      fetch('/event?' + new URLSearchParams(payload).toString(), { cache: 'no-store', keepalive: true }).catch(() => {});
     } catch (e) {}
   };
 
@@ -137,7 +209,7 @@
     return a;
   };
 
-  const toast = (text, ms = 1200) => {
+  const toast = (text, ms = 1400) => {
     const t = $('toast');
     t.textContent = text;
     t.classList.add('show');
@@ -145,103 +217,132 @@
     toastTimer = setTimeout(() => t.classList.remove('show'), ms);
   };
 
+  const flash = (glyph) => {
+    const f = $('flash');
+    f.textContent = glyph;
+    f.classList.add('show');
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => f.classList.remove('show'), 500);
+  };
+
   const showBar = () => {
     bar.classList.remove('hidden');
+    stage.classList.add('touched');
     clearTimeout(barTimer);
-    barTimer = setTimeout(() => bar.classList.add('hidden'), 2600);
+    barTimer = setTimeout(() => {
+      bar.classList.add('hidden');
+      stage.classList.remove('touched');
+    }, 2800);
   };
 
-  const setMuted = (m) => {
+  const syncControls = () => {
+    $('play').textContent = video.paused ? '▶' : '⏸';
+    $('mute').textContent = video.muted ? '🔇' : '🔊';
+  };
+
+  function setMuted(m) {
     muted = m;
     video.muted = m;
-    if (!m) $('tap').classList.remove('show');
+    syncControls();
+    if (!m) $('sound').classList.remove('show');
     toast(m ? 'Muted' : 'Sound on');
-  };
-
-  function prefetch(i) {
-    const item = order[i];
-    if (!item) return;
-    fetch('/warm/' + item, { cache: 'no-store' }).catch(() => {});
   }
 
-  function play(index) {
+  function prefetch(i) {
+    const id = order[i];
+    if (!id) return;
+    fetch('/warm/' + id, { cache: 'no-store' }).catch(() => {});
+  }
+
+  function play(index, dir) {
     if (!order.length) return;
     pos = (index + order.length) % order.length;
-    const item = order[pos];
+    const id = order[pos];
+    const meta = items.byId && items.byId[id];
     $('counter').textContent = `${pos + 1}/${order.length}`;
-    $('meta').textContent = items.byId[item] ? (items.byId[item].desc || '') : '';
-    spinner.style.display = 'block';
+    $('who').textContent = meta && meta.author ? '@' + meta.author : '';
+    $('desc').textContent = meta && meta.desc ? meta.desc : '';
+    spinner.style.display = 'grid';
     loadStartedAt = Date.now();
     loadLoggedFor = null;
-    video.src = '/v/' + item;
-    video.load();
-    const p = video.play();
-    if (p && p.catch) p.catch(() => {});
+    if (dir) {
+      video.classList.add(dir > 0 ? 'leaving-up' : 'leaving-down');
+      setTimeout(() => {
+        video.src = '/v/' + id;
+        video.load();
+        const p = video.play();
+        if (p && p.catch) p.catch(() => {});
+        video.classList.remove('leaving-up', 'leaving-down');
+      }, 90);
+    } else {
+      video.src = '/v/' + id;
+      video.load();
+      const p = video.play();
+      if (p && p.catch) p.catch(() => {});
+    }
     prefetch(pos + 1);
     prefetch(pos + 2);
   }
 
-  const next = () => play(pos + 1);
-  const prev = () => play(pos - 1);
+  const next = () => play(pos + 1, 1);
+  const prev = () => play(pos - 1, -1);
 
   video.addEventListener('canplay', () => { spinner.style.display = 'none'; });
-  video.addEventListener('waiting', () => { spinner.style.display = 'block'; });
+  video.addEventListener('waiting', () => { spinner.style.display = 'grid'; });
   video.addEventListener('playing', () => {
-    retries = 0;
     spinner.style.display = 'none';
-    if (!video.muted) $('tap').classList.remove('show');
+    retries = 0;
+    if (!video.muted) $('sound').classList.remove('show');
     if (loadLoggedFor !== order[pos]) {
       loadLoggedFor = order[pos];
       logEvent({ event: 'loaded', id: order[pos], ms: Date.now() - loadStartedAt });
     }
   });
-  let retries = 0;
   video.addEventListener('error', () => {
-    logEvent({ event: 'error', id: order[pos], code: video.error && video.error.code,
-               ms: Date.now() - loadStartedAt, src: video.currentSrc.slice(-40) });
-    spinner.style.display = 'block';
-    if (retries < 6) {
-      // Usually an expired link: the service is refreshing the collection behind us.
+    logEvent({ event: 'error', id: order[pos], code: video.error && video.error.code, ms: Date.now() - loadStartedAt });
+    spinner.style.display = 'grid';
+    if (retries < 5) {
       retries += 1;
       toast('Refreshing link…', 3000);
-      setTimeout(() => play(pos), 6000);
+      setTimeout(() => play(pos), 5000);
       return;
     }
     retries = 0;
     spinner.style.display = 'none';
-    toast('Skipping unavailable video', 900);
-    setTimeout(next, 700);
+    setTimeout(next, 600);
   });
   video.addEventListener('timeupdate', () => {
-    if (video.duration) progress.style.width = `${(video.currentTime / video.duration) * 100}%`;
+    if (!dragging && video.duration) scrub.value = String(Math.round((video.currentTime / video.duration) * 1000));
   });
   video.addEventListener('ended', () => {
     logEvent({ event: 'ended', id: order[pos], dur: Math.round(video.duration || 0) });
     next();
   });
+  ['play', 'pause', 'volumechange', 'loadedmetadata'].forEach((ev) => video.addEventListener(ev, syncControls));
 
-  // pointer: swipe up/down anywhere, tap = play/pause, first tap also enables sound
+  /* pointer: swipe = switch, tap = play/pause or unmute */
   let sx = 0, sy = 0, t0 = 0, moved = false;
-  const stage = $('stage');
   stage.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('#bar, #sheet, #rail, #sound')) return;
     sx = e.clientX; sy = e.clientY; t0 = Date.now(); moved = false;
   });
   stage.addEventListener('pointermove', (e) => {
     if (Math.abs(e.clientY - sy) > 12 || Math.abs(e.clientX - sx) > 12) moved = true;
   });
   stage.addEventListener('pointerup', (e) => {
+    if (e.target.closest('#bar, #sheet, #rail, #sound')) return;
     const dy = e.clientY - sy, dx = e.clientX - sx, dt = Date.now() - t0;
     if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > Math.max(40, innerHeight * 0.05) && dt < 900) {
-      dy < 0 ? next() : prev();
+      if (dy < 0) next(); else prev();
       return;
     }
-    if (moved || dt > 350) return;
-    if (muted) { setMuted(false); video.play().catch(() => {}); return; }
-    if (video.paused) { video.play().catch(() => {}); toast('Play'); } else { video.pause(); toast('Paused'); }
+    if (moved || dt > 400) return;
+    if (muted) { setMuted(false); video.play().catch(() => {}); flash('🔊'); showBar(); return; }
+    if (video.paused) { video.play().catch(() => {}); flash('▶'); } else { video.pause(); flash('⏸'); }
     showBar();
   });
 
-  // desktop
+  /* desktop */
   let wheelAcc = 0, wheelLock = 0;
   window.addEventListener('wheel', (e) => {
     wheelAcc += e.deltaY;
@@ -258,53 +359,25 @@
     if (e.key === 'm') setMuted(!muted);
   });
 
-  const playBtn = $('play'), muteBtn = $('mute');
-  const syncControls = () => {
-    playBtn.textContent = video.paused ? '▶' : '⏸';
-    muteBtn.textContent = video.muted ? '🔇' : '🔊';
-  };
-  ['play', 'pause', 'volumechange', 'loadedmetadata'].forEach((ev) =>
-    video.addEventListener(ev, syncControls)
-  );
-  playBtn.onclick = (e) => {
+  /* controls */
+  $('play').onclick = (e) => {
     e.stopPropagation();
-    if (video.paused) video.play().catch(() => {}); else video.pause();
-    syncControls();
-    showBar();
+    if (video.paused) { video.play().catch(() => {}); flash('▶'); } else { video.pause(); flash('⏸'); }
+    syncControls(); showBar();
   };
-  muteBtn.onclick = (e) => {
-    e.stopPropagation();
-    setMuted(!video.muted);
-    syncControls();
-    showBar();
-  };
-
-  const scrub = $('scrub');
-  let dragging = false;
-  scrub.addEventListener('pointerdown', () => { dragging = true; });
-  scrub.addEventListener('pointerup', () => { dragging = false; });
-  scrub.addEventListener('input', () => {
-    if (!video.duration) return;
-    video.currentTime = (Number(scrub.value) / 1000) * video.duration;
-  });
-  video.addEventListener('timeupdate', () => {
-    if (!dragging && video.duration) scrub.value = String(Math.round((video.currentTime / video.duration) * 1000));
-  });
-  video.addEventListener('loadedmetadata', () => { scrub.value = '0'; });
-  scrub.addEventListener('click', (e) => e.stopPropagation());
-
+  $('mute').onclick = (e) => { e.stopPropagation(); setMuted(!video.muted); showBar(); };
+  $('next').onclick = (e) => { e.stopPropagation(); next(); showBar(); };
+  $('prev').onclick = (e) => { e.stopPropagation(); prev(); showBar(); };
+  $('shuffle').onclick = (e) => { e.stopPropagation(); order = shuffle(order); play(0); toast('Shuffled'); showBar(); };
   $('open').onclick = (e) => {
     e.stopPropagation();
-    const item = items.byId && items.byId[order[pos]];
     const id = order[pos];
-    const author = item && item.author;
-    const url = author
-      ? `https://www.tiktok.com/@${author}/video/${id}`
-      : `https://www.tiktok.com/video/${id}`;
+    const item = items.byId && items.byId[id];
     logEvent({ event: 'open_external', id });
-    window.location.href = url;
+    window.location.href = item && item.author
+      ? `https://www.tiktok.com/@${item.author}/video/${id}`
+      : `https://www.tiktok.com/video/${id}`;
   };
-
   $('refresh').onclick = async (e) => {
     e.stopPropagation();
     toast('Checking for new videos…', 5000);
@@ -315,63 +388,71 @@
       if (!st.running) break;
     }
     await boot();
-    loadCollections();
     toast('Up to date');
   };
 
-  $('next').onclick = next;
-  $('prev').onclick = prev;
-  $('shuffle').onclick = () => { order = shuffle(order); play(0); };
+  /* seek */
+  const scrub = $('scrub');
+  scrub.addEventListener('pointerdown', () => { dragging = true; showBar(); });
+  scrub.addEventListener('pointerup', () => { dragging = false; });
+  scrub.addEventListener('input', () => {
+    if (video.duration) video.currentTime = (Number(scrub.value) / 1000) * video.duration;
+  });
+  scrub.addEventListener('click', (e) => e.stopPropagation());
+  $('sound').onclick = (e) => { e.stopPropagation(); setMuted(false); video.play().catch(() => {}); };
 
+  /* collections sheet */
+  let collections = [], activeUrl = '';
   async function loadCollections() {
     try {
       const data = await (await fetch('/collections', { cache: 'no-store' })).json();
-      const sel = $('coll');
-      sel.innerHTML = '';
-      (data.collections || []).forEach((c) => {
-        const o = document.createElement('option');
-        o.value = c.url;
-        o.textContent = `${c.name} (${c.videos})`;
-        if (c.url === data.active) o.selected = true;
-        sel.appendChild(o);
+      collections = data.collections || [];
+      activeUrl = data.active || '';
+      $('coll').textContent = (collections.find((c) => c.url === activeUrl) || {}).name
+        ? (collections.find((c) => c.url === activeUrl).name + ' ▾') : 'Collection ▾';
+      const list = $('sheetList');
+      list.innerHTML = '';
+      collections.forEach((c) => {
+        const b = document.createElement('button');
+        b.className = 'row' + (c.url === activeUrl ? ' active' : '');
+        b.innerHTML = `<span class="n"></span><span class="c"></span>`;
+        b.querySelector('.n').textContent = c.name || 'untitled';
+        b.querySelector('.c').textContent = c.videos ? `${c.videos} videos` : '';
+        b.onclick = () => selectCollection(c.url);
+        list.appendChild(b);
       });
-      if (!sel.options.length) {
-        const o = document.createElement('option');
-        o.textContent = 'current collection';
-        sel.appendChild(o);
-      }
+      const add = document.createElement('button');
+      add.className = 'row';
+      add.innerHTML = '<span class="n">＋ Add a collection link…</span>';
+      add.onclick = addCollection;
+      list.appendChild(add);
     } catch (e) {}
   }
 
-  $('coll').addEventListener('change', async (e) => {
-    const url = e.target.value;
+  function openSheet() { sheet.classList.add('open'); scrim.classList.add('open'); }
+  function closeSheet() { sheet.classList.remove('open'); scrim.classList.remove('open'); }
+
+  async function selectCollection(url) {
+    closeSheet();
     toast('Switching collection…', 5000);
     await fetch('/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 90; i++) {
       await new Promise((r) => setTimeout(r, 2000));
       const st = await (await fetch('/sync/status', { cache: 'no-store' })).json();
       if (!st.running) break;
     }
     await boot();
-    loadCollections();
-  });
+  }
 
-  $('add').onclick = async (e) => {
-    e.stopPropagation();
-    const url = prompt('Paste a TikTok collection link (…/collection/Name-123456):');
+  async function addCollection() {
+    closeSheet();
+    const url = prompt('Paste a TikTok collection link:');
     if (!url) return;
-    toast('Reading the collection…', 6000);
-    const res = await fetch('/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
-    if (!res.ok) { toast('That link did not look right', 2500); return; }
-    for (let i = 0; i < 60; i++) {
-      await new Promise((r) => setTimeout(r, 2000));
-      const st = await (await fetch('/sync/status', { cache: 'no-store' })).json();
-      if (!st.running) break;
-    }
-    await boot();
-    loadCollections();
-  };
-  $('tap').onclick = (e) => { e.stopPropagation(); setMuted(false); video.play().catch(() => {}); };
+    await selectCollection(url);
+  }
+
+  $('coll').onclick = (e) => { e.stopPropagation(); openSheet(); };
+  scrim.onclick = closeSheet;
 
   async function boot() {
     const loadPlaylist = async () => {
@@ -382,11 +463,10 @@
       items = await loadPlaylist();
       if (!items.length) throw new Error('empty');
     } catch (err) {
-      // First run on a fresh server: ask the service to read the collection, then poll for it.
       toast('Reading the collection…', 8000);
       try {
         await fetch('/sync', { cache: 'no-store' });
-        for (let i = 0; i < 60; i++) {
+        for (let i = 0; i < 90; i++) {
           await new Promise((r) => setTimeout(r, 2000));
           const st = await (await fetch('/sync/status', { cache: 'no-store' })).json();
           if (!st.running) break;
@@ -394,18 +474,15 @@
         items = await loadPlaylist();
       } catch (e) {}
     }
-    try {
-      if (!items.length) throw new Error('empty');
-      items.byId = Object.fromEntries(items.map((i) => [i.id, i]));
-      order = shuffle(items.map((i) => i.id));
-      play(0);
-      $('tap').classList.add('show');
-      showBar();
-      loadCollections();
-    } catch (err) {
-      $('empty').classList.add('show');
-    }
+    if (!items.length) { $('empty').classList.add('show'); return; }
+    items.byId = Object.fromEntries(items.map((i) => [i.id, i]));
+    order = shuffle(items.map((i) => i.id));
+    play(0);
+    $('sound').classList.add('show');
+    showBar();
+    loadCollections();
   }
+
   boot();
 })();
 </script>

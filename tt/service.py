@@ -245,11 +245,14 @@ class Service:
                     if ev.get("method") != "Network.responseReceived":
                         continue
                     u = ev["params"]["response"]["url"]
-                    if "item_list" not in u:
-                        continue
-                    if favorites and "/api/collection/" in u:
-                        # a leftover response from the collection page we came from
-                        continue
+                    # Only trust the feed we actually opened. Other item_list responses
+                    # (profile videos, explore prefetch, related) would contaminate the list.
+                    if favorites:
+                        if "/api/user/collect/item_list" not in u:
+                            continue
+                    else:
+                        if "/api/collection/item_list" not in u:
+                            continue
                     rid = ev["params"]["requestId"]
                     if rid in seen:
                         continue

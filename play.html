@@ -30,8 +30,11 @@
     position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000;
     transition: transform .28s var(--ease), opacity .28s var(--ease);
   }
-  video.leaving-up { transform: translateY(-6%) scale(0.96); opacity: 0; }
-  video.leaving-down { transform: translateY(6%) scale(0.96); opacity: 0; }
+  video.dragging { transition: none; }
+  video.fly-up { transform: translateY(-105%); opacity: 0; }
+  video.fly-down { transform: translateY(105%); opacity: 0; }
+  video.enter-up { transition: none; transform: translateY(22%); opacity: 0; }
+  video.enter-down { transition: none; transform: translateY(-22%); opacity: 0; }
 
   /* top bar */
   #bar {
@@ -168,8 +171,6 @@
   <div id="bar" class="hidden">
     <button id="play" class="primary" title="play">⏸</button>
     <button id="mute" title="mute">🔇</button>
-    <button id="prev" title="previous">‹</button>
-    <button id="next" title="next">›</button>
     <button id="coll" class="pill">Collection ▾</button>
     <button id="refresh" title="check for new videos">⟳</button>
     <button id="open" title="open in TikTok">↗</button>
@@ -292,23 +293,42 @@
     spinner.style.display = 'grid';
     loadStartedAt = Date.now();
     loadLoggedFor = null;
-    if (dir) {
-      video.classList.add(dir > 0 ? 'leaving-up' : 'leaving-down');
-      setTimeout(() => {
-        video.src = '/v/' + id;
-        video.load();
-        const p = video.play();
-        if (p && p.catch) p.catch(() => {});
-        video.classList.remove('leaving-up', 'leaving-down');
-      }, 90);
-    } else {
+
+    const start = () => {
       video.src = '/v/' + id;
       video.load();
       const p = video.play();
       if (p && p.catch) p.catch(() => {});
+    };
+
+    if (dir) {
+      video.classList.remove('dragging', 'enter-up', 'enter-down');
+      video.style.transform = '';
+      video.style.opacity = '';
+      video.classList.add(dir > 0 ? 'enter-up' : 'enter-down');
+      void video.offsetWidth;
+      video.classList.remove('enter-up', 'enter-down');
+      start();
+    } else {
+      video.classList.remove('fly-up', 'fly-down', 'dragging');
+      video.style.transform = '';
+      video.style.opacity = '';
+      start();
     }
     prefetch(pos + 1);
     prefetch(pos + 2);
+  }
+
+  function swipeTo(dir) {
+    video.classList.remove('dragging', 'enter-up', 'enter-down');
+    video.style.transform = '';
+    video.style.opacity = '';
+    video.classList.add(dir > 0 ? 'fly-up' : 'fly-down');
+    showBar();
+    setTimeout(() => {
+      video.classList.remove('fly-up', 'fly-down');
+      play(pos + dir, dir);
+    }, 170);
   }
 
   const next = () => play(pos + 1, 1);
@@ -347,26 +367,54 @@
   });
   ['play', 'pause', 'volumechange', 'loadedmetadata'].forEach((ev) => video.addEventListener(ev, syncControls));
 
-  /* pointer: swipe = switch, tap = play/pause or unmute */
-  let sx = 0, sy = 0, t0 = 0, moved = false;
+  /* pointer: drag vertically to switch (video follows the finger), tap = play/pause or unmute */
+  let sx = 0, sy = 0, t0 = 0, moved = false, pulling = false, busy = false;
   stage.addEventListener('pointerdown', (e) => {
     if (e.target.closest('#bar, #sheet, #rail, #sound')) return;
-    sx = e.clientX; sy = e.clientY; t0 = Date.now(); moved = false;
+    sx = e.clientX; sy = e.clientY; t0 = Date.now(); moved = false; pulling = false;
   });
   stage.addEventListener('pointermove', (e) => {
-    if (Math.abs(e.clientY - sy) > 12 || Math.abs(e.clientX - sx) > 12) moved = true;
+    if (!sy && !sx) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (!pulling && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+      pulling = true;
+      video.classList.add('pulling');
+    }
+    if (pulling) {
+      moved = true;
+      const pull = dy * 0.55;
+      video.style.transform = `translateY(${pull}px)`;
+      video.style.opacity = String(Math.max(0.35, 1 - Math.abs(dy) / (innerHeight * 0.9)));
+    } else if (Math.abs(dx) > 12 || Math.abs(dy) > 12) {
+      moved = true;
+    }
   });
-  stage.addEventListener('pointerup', (e) => {
-    if (e.target.closest('#bar, #sheet, #rail, #sound')) return;
+  const endDrag = (e) => {
     const dy = e.clientY - sy, dx = e.clientX - sx, dt = Date.now() - t0;
-    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > Math.max(40, innerHeight * 0.05) && dt < 900) {
-      if (dy < 0) next(); else prev();
+    if (pulling) {
+      pulling = false;
+      video.classList.remove('pulling');
+      video.style.transform = '';
+      video.style.opacity = '';
+      const threshold = Math.max(60, innerHeight * 0.12);
+      if (Math.abs(dy) > threshold && Math.abs(dy) > Math.abs(dx) && !busy) {
+        busy = true;
+        swipeTo(dy < 0 ? 1 : -1);
+        setTimeout(() => { busy = false; }, 320);
+      }
       return;
     }
-    if (moved || dt > 400) return;
+    if (moved) return;
     if (muted) { setMuted(false); video.play().catch(() => {}); flash('🔊'); showBar(); return; }
     if (video.paused) { video.play().catch(() => {}); flash('▶'); } else { video.pause(); flash('⏸'); }
     showBar();
+  };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', () => {
+    pulling = false; moved = true;
+    video.classList.remove('pulling');
+    video.style.transform = '';
+    video.style.opacity = '';
   });
 
   /* desktop */
@@ -386,8 +434,6 @@
     if (e.key === 'm') setMuted(!muted);
   });
 
-  $('prev').innerHTML = ICON.prev;
-  $('next').innerHTML = ICON.next;
   $('refresh').innerHTML = ICON.refresh;
   $('open').innerHTML = ICON.open;
   syncControls();
@@ -399,8 +445,6 @@
     syncControls(); showBar();
   };
   $('mute').onclick = (e) => { e.stopPropagation(); setMuted(!video.muted); showBar(); };
-  $('next').onclick = (e) => { e.stopPropagation(); next(); showBar(); };
-  $('prev').onclick = (e) => { e.stopPropagation(); prev(); showBar(); };
   $('open').onclick = (e) => {
     e.stopPropagation();
     const id = order[pos];

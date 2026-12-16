@@ -304,10 +304,14 @@
     if (dir) {
       video.classList.remove('dragging', 'enter-up', 'enter-down');
       video.style.transform = '';
-      video.style.opacity = '';
-      video.classList.add(dir > 0 ? 'enter-up' : 'enter-down');
-      void video.offsetWidth;
-      video.classList.remove('enter-up', 'enter-down');
+      video.style.opacity = '0';
+      const reveal = () => {
+        video.removeEventListener('loadeddata', reveal);
+        video.removeEventListener('canplay', reveal);
+        requestAnimationFrame(() => { video.style.opacity = '1'; });
+      };
+      video.addEventListener('loadeddata', reveal);
+      video.addEventListener('canplay', reveal);
       start();
     } else {
       video.classList.remove('fly-up', 'fly-down', 'dragging');

@@ -305,9 +305,11 @@
       video.classList.remove('dragging', 'enter-up', 'enter-down');
       video.style.transform = '';
       video.style.opacity = '0';
+      video.style.visibility = 'hidden';
       const reveal = () => {
         video.removeEventListener('loadeddata', reveal);
         video.removeEventListener('canplay', reveal);
+        video.style.visibility = '';
         requestAnimationFrame(() => { video.style.opacity = '1'; });
       };
       video.addEventListener('loadeddata', reveal);
@@ -317,6 +319,7 @@
       video.classList.remove('fly-up', 'fly-down', 'dragging');
       video.style.transform = '';
       video.style.opacity = '';
+      video.style.visibility = '';
       start();
     }
     prefetch(pos + 1);

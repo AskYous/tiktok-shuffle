@@ -701,6 +701,13 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
 
+    def end_headers(self):
+        # The player is a home-screen app: never let it run a stale cached page.
+        if self.path.split("?")[0].endswith((".html", "/", ".webmanifest", ".png")):
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
+        super().end_headers()
+
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
         if path == "/sync":

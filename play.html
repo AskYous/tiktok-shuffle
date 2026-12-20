@@ -355,10 +355,10 @@
   video.addEventListener('error', () => {
     logEvent({ event: 'error', id: order[pos], code: video.error && video.error.code, ms: Date.now() - loadStartedAt });
     spinner.style.display = 'grid';
-    if (retries < 5) {
+    if (retries < 14) {
       retries += 1;
-      toast('Refreshing link…', 3000);
-      setTimeout(() => play(pos), 5000);
+      toast('Refreshing link…', 5000);
+      setTimeout(() => play(pos), 6000);
       return;
     }
     retries = 0;

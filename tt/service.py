@@ -574,6 +574,10 @@ class Service:
                 return urllib.request.urlopen(req, timeout=60)
             except urllib.error.HTTPError as exc:
                 last = exc
+                if exc.code in (401, 403, 410):
+                    # Links went stale (e.g. the Mac was asleep): refresh in the background
+                    # so the player's retry lands on fresh URLs.
+                    self.sync_async()
                 if exc.code in (401, 403) and attempt == 0:
                     continue
                 raise

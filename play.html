@@ -272,6 +272,7 @@
     muted = m;
     video.muted = m;
     syncControls();
+    logEvent({ event: 'mute', muted: m });
     if (!m) $('sound').classList.remove('show');
     toast(m ? 'Muted' : 'Sound on');
   }
@@ -293,6 +294,7 @@
     spinner.style.display = 'grid';
     loadStartedAt = Date.now();
     loadLoggedFor = null;
+    logEvent({ event: 'switch', id, pos: pos + 1, total: order.length, dir: dir || 0 });
 
     const start = () => {
       video.src = '/v/' + id;
@@ -372,6 +374,9 @@
     logEvent({ event: 'ended', id: order[pos], dur: Math.round(video.duration || 0) });
     next();
   });
+  video.addEventListener('pause', () => {
+    if (!video.ended) logEvent({ event: 'pause', id: order[pos], at: Math.round(video.currentTime) });
+  });
   ['play', 'pause', 'volumechange', 'loadedmetadata'].forEach((ev) => video.addEventListener(ev, syncControls));
 
   /* pointer: drag vertically to switch (video follows the finger), tap = play/pause or unmute */
@@ -449,6 +454,7 @@
   $('play').onclick = (e) => {
     e.stopPropagation();
     if (video.paused) { video.play().catch(() => {}); flash('▶'); } else { video.pause(); flash('⏸'); }
+    logEvent({ event: 'toggle', id: order[pos], paused: video.paused });
     syncControls(); showBar();
   };
   $('mute').onclick = (e) => { e.stopPropagation(); setMuted(!video.muted); showBar(); };
@@ -463,6 +469,7 @@
   };
   $('refresh').onclick = async (e) => {
     e.stopPropagation();
+    logEvent({ event: 'refresh' });
     toast('Checking for new videos…', 5000);
     await fetch('/refresh', { cache: 'no-store' });
     for (let i = 0; i < 90; i++) {
@@ -480,6 +487,9 @@
   scrub.addEventListener('pointerup', () => { dragging = false; });
   scrub.addEventListener('input', () => {
     if (video.duration) video.currentTime = (Number(scrub.value) / 1000) * video.duration;
+  });
+  scrub.addEventListener('change', () => {
+    logEvent({ event: 'seek', id: order[pos], to: Math.round(video.currentTime) });
   });
   scrub.addEventListener('click', (e) => e.stopPropagation());
   $('sound').onclick = (e) => { e.stopPropagation(); setMuted(false); video.play().catch(() => {}); };
@@ -517,6 +527,7 @@
 
   async function selectCollection(url) {
     closeSheet();
+    logEvent({ event: 'collection', url });
     toast('Switching collection…', 6000);
     await fetch('/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
     // wait until the served playlist is actually the one we asked for

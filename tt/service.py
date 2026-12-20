@@ -69,6 +69,10 @@ def start_chrome():
         except OSError:
             pass
     Browser(profile, port=CDP_PORT, headless=headless)
+    try:
+        SVC.log_event({"kind": "boot", "event": "chrome_started", "headless": headless})
+    except Exception:
+        pass
 
 
 class Service:
@@ -127,6 +131,7 @@ class Service:
         """
         with open(COLLECTION_FILE, "w") as fh:
             fh.write(url)
+        self.log_event({"kind": "select", "url": url})
 
         def run():
             deadline = time.time() + 900
@@ -146,11 +151,18 @@ class Service:
 
         def run():
             self.sync_state.update(running=True, error=None)
+            started = time.time()
+            self.log_event({"kind": "sync", "event": "start", "delta": delta})
             try:
                 res = self.sync(delta=delta)
                 self.sync_state.update(videos=res.get("videos", 0))
+                self.log_event({"kind": "sync", "event": "done", "delta": delta,
+                                "videos": res.get("videos"), "name": res.get("name"),
+                                "ms": int((time.time() - started) * 1000)})
             except Exception as exc:
                 self.sync_state.update(error=str(exc)[:300])
+                self.log_event({"kind": "sync", "event": "error", "delta": delta,
+                                "error": str(exc)[:200], "ms": int((time.time() - started) * 1000)})
             finally:
                 self.sync_state["running"] = False
 
@@ -574,6 +586,7 @@ class Service:
                 return urllib.request.urlopen(req, timeout=60)
             except urllib.error.HTTPError as exc:
                 last = exc
+                self.log_event({"kind": "proxy_error", "id": vid, "code": exc.code})
                 if exc.code in (401, 403, 410):
                     # Links went stale (e.g. the Mac was asleep): refresh in the background
                     # so the player's retry lands on fresh URLs.
@@ -587,6 +600,12 @@ class Service:
         entry = dict(entry)
         entry["ts"] = int(time.time())
         try:
+            # keep the debug log bounded: rotate at 2 MB, keep one old file
+            if os.path.exists(PLAY_LOG) and os.path.getsize(PLAY_LOG) > 2 * 1024 * 1024:
+                try:
+                    os.replace(PLAY_LOG, PLAY_LOG + ".1")
+                except Exception:
+                    open(PLAY_LOG, "w").close()
             with open(PLAY_LOG, "a") as fh:
                 fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
         except Exception:
@@ -974,14 +993,20 @@ img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;bac
             self.send_header("Cache-Control", "no-store")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
+            started = time.time()
             sent = 0
+            first = None
             while True:
                 chunk = resp.read(65536)
                 if not chunk:
                     break
+                if first is None:
+                    first = int((time.time() - started) * 1000)
                 self.wfile.write(chunk)
                 sent += len(chunk)
-            SVC.log_event({"kind": "proxy", "id": vid, "bytes": sent, "range": rng or ""})
+            SVC.log_event({"kind": "proxy", "id": vid, "status": status, "bytes": sent,
+                           "ms": int((time.time() - started) * 1000), "ttfb_ms": first,
+                           "range": rng or ""})
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
@@ -994,6 +1019,7 @@ img{width:min(420px,80vw,60vh);height:auto;aspect-ratio:1;object-fit:contain;bac
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     print(f"serving {ROOT} on http://127.0.0.1:{port} (chrome cdp {CDP_PORT})")
+    SVC.log_event({"kind": "boot", "event": "service_start", "port": port, "pid": os.getpid()})
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
 

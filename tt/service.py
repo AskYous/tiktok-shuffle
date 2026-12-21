@@ -760,7 +760,19 @@ class Handler(SimpleHTTPRequestHandler):
 
             return self._json(state)
         if path == "/playlist.json":
-            return self._json(lambda: SVC.load_playlist())
+            def pl():
+                data = dict(SVC.load_playlist())
+                active = ""
+                try:
+                    active = open(COLLECTION_FILE).read().strip()
+                except Exception:
+                    pass
+                if SVC.sync_state.get("running"):
+                    data["syncing"] = True
+                data["active"] = active
+                data["outdated"] = bool(active and data.get("collection") != active)
+                return data
+            return self._json(pl)
         if path.startswith("/v/"):
             return self._video(path[3:])
         if path.startswith("/warm/"):

@@ -241,7 +241,10 @@
   .row.add .tile svg { fill: var(--accent); }
   .row.add .n { color: var(--accent); }
 
-  #empty { position: absolute; inset: 0; z-index: 5; display: none; place-items: center; text-align: center; padding: 24px; }
+  #empty {
+    position: absolute; inset: 0; z-index: 45; display: none; place-items: center; text-align: center; padding: 24px;
+    background: rgba(0, 0, 0, 0.88); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  }
   #empty.show { display: grid; }
   #empty .e-card { display: grid; gap: 8px; justify-items: center; }
   #empty p { margin: 0; color: var(--ink-dim); font-size: 14px; }
@@ -686,20 +689,33 @@
   function openSheet() { sheet.classList.add('open'); scrim.classList.add('open'); }
   function closeSheet() { sheet.classList.remove('open'); scrim.classList.remove('open'); }
 
+  function showLoading(text) {
+    const e = $('empty');
+    const p = e.querySelector('p');
+    if (p) p.textContent = text;
+    e.classList.add('show');
+  }
+  function hideLoading() { $('empty').classList.remove('show'); }
+
+  async function waitForPlaylist(targetUrl, maxTries = 400) {
+    for (let i = 0; i < maxTries; i++) {
+      const pl = await fetch('/playlist.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+      if (pl && pl.collection === targetUrl && !pl.syncing) return pl;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    return null;
+  }
+
   async function selectCollection(url) {
     closeSheet();
     logEvent({ event: 'collection', url });
-    toast('Switching collection…', 6000);
-    await fetch('/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
-    for (let i = 0; i < 300; i++) {
-      await new Promise((r) => setTimeout(r, 2000));
-      try {
-        const pl = await (await fetch('/playlist.json', { cache: 'no-store' })).json();
-        if (pl.collection === url) break;
-      } catch (e) {}
-    }
+    const chosen = collections.find((c) => c.url === url);
+    video.pause();
+    showLoading('Switching to ' + (chosen ? chosen.name : 'collection') + '…');
+    await fetch('/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) }).catch(() => {});
+    const pl = await waitForPlaylist(url);
+    if (!pl) { showLoading('Still loading ' + (chosen ? chosen.name : 'collection') + '…'); return; }
     await boot();
-    toast('Collection loaded');
   }
 
   async function addCollection() {
@@ -713,28 +729,23 @@
   scrim.onclick = closeSheet;
 
   async function boot() {
-    $('empty').classList.add('show');
-    const loadPlaylist = async () => {
-      const data = await (await fetch('/playlist.json', { cache: 'no-store' })).json();
-      return data.items || [];
-    };
-    try {
-      items = await loadPlaylist();
-      if (!items.length) throw new Error('empty');
-    } catch (err) {
-      toast('Reading the collection…', 8000);
-      try {
-        await fetch('/sync', { cache: 'no-store' });
-        for (let i = 0; i < 90; i++) {
-          await new Promise((r) => setTimeout(r, 2000));
-          const st = await (await fetch('/sync/status', { cache: 'no-store' })).json();
-          if (!st.running) break;
-        }
-        items = await loadPlaylist();
-      } catch (e) {}
+    await loadCollections().catch(() => {});
+    let pl = await fetch('/playlist.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+    const target = (pl && pl.active) || activeUrl;
+    const active = collections.find((c) => c.url === target);
+    const activeName = active ? active.name : 'collection';
+
+    if (pl && (pl.outdated || pl.syncing || !(pl.items || []).length)) {
+      showLoading('Loading ' + activeName + '…');
+      if (!pl.syncing) await fetch('/sync', { cache: 'no-store' }).catch(() => {});
+      pl = await waitForPlaylist(target);
     }
-    if (!items.length) { $('empty').classList.add('show'); return; }
-    $('empty').classList.remove('show');
+    if (!pl) { showLoading('Cannot reach the player service'); return; }
+    if (pl.collection !== target) { showLoading('Still loading ' + activeName + '…'); return; }
+    if (!(pl.items || []).length) { showLoading('No videos in ' + activeName + ' yet'); return; }
+
+    items = pl.items;
+    hideLoading();
     items.byId = Object.fromEntries(items.map((i) => [i.id, i]));
     order = shuffle(items.map((i) => i.id));
     play(0);

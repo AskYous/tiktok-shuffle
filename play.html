@@ -231,8 +231,9 @@
   .row.active .tile { background: var(--accent-soft); border-color: transparent; }
   .row.active .tile svg { fill: var(--accent); }
   .row .texts { flex: 1; min-width: 0; }
-  .row .n { font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row .s { margin-top: 2px; font-size: 11.5px; color: var(--ink-faint); font-weight: 550; }
+  .row .texts { display: flex; flex-direction: column; gap: 2px; }
+  .row .n { display: block; font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .s { display: block; font-size: 11.5px; color: var(--ink-faint); font-weight: 550; }
   .row .check { width: 20px; height: 20px; flex: 0 0 auto; opacity: 0; }
   .row.active .check { opacity: 1; }
   .row.active .n { color: var(--accent); }

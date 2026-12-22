@@ -171,13 +171,11 @@ class Service:
             while self.sync_state["running"] and time.time() < deadline:
                 time.sleep(2)
             try:
-                # only sync if the choice has not changed meanwhile
-                current = open(COLLECTION_FILE).read().strip()
-                if current != url:
+                if open(COLLECTION_FILE).read().strip() != url:
                     return
-                self.sync()
-            except Exception as exc:
-                self.sync_state["error"] = str(exc)[:300]
+            except Exception:
+                return
+            self.sync_async()
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -355,10 +353,20 @@ class Service:
             "updated": int(time.time()),
             "items": list(items.values()),
         }
+        self.save_cache(playlist)
+        current = ""
+        try:
+            current = open(COLLECTION_FILE).read().strip()
+        except Exception:
+            pass
+        if current and current != url:
+            # the user switched again while we were scraping; keep the result cached but
+            # do not clobber the playlist they are actually on
+            self.log_event({"kind": "sync", "event": "discarded_stale", "name": playlist["name"]})
+            return {"videos": len(playlist["items"]), "name": playlist["name"], "stale": True}
         with open(PLAYLIST, "w") as fh:
             json.dump(playlist, fh)
         self.playlist = playlist
-        self.save_cache(playlist)
         self._remember_collection(playlist)
         return {"videos": len(playlist["items"]), "name": playlist["name"]}
 

@@ -120,9 +120,9 @@ class Service:
             self._pump(0.3)
 
     # ---------- collection scrape ----------
-    def sync(self, delta=False):
+    def sync(self, delta=False, url_override=None, cache_only=False):
         with self.lock:
-            return self._sync_inner(delta=delta)
+            return self._sync_inner(delta=delta, url_override=url_override, cache_only=cache_only)
 
     # ---------- per-collection cache ----------
     def _cache_path(self, url):
@@ -165,6 +165,44 @@ class Service:
         self._queue_sync(url)
         return {"selected": url, "cached": False}
 
+    def start_warmer(self):
+        def loop():
+            try:
+                self.cookies()          # prime cookies before any scraping so playback never waits
+            except Exception:
+                pass
+            time.sleep(30)
+            while True:
+                try:
+                    self._warm_once()
+                except Exception as exc:
+                    self.log_event({"kind": "warm", "error": str(exc)[:200]})
+                time.sleep(1800)
+
+        threading.Thread(target=loop, daemon=True).start()
+
+    def _warm_once(self):
+        try:
+            known = json.load(open(COLLECTIONS_FILE))
+        except Exception:
+            return
+        for entry in known:
+            url = entry.get("url")
+            if not url:
+                continue
+            if self.load_cache(url, max_age=6 * 3600):
+                continue
+            if self.sync_state["running"]:
+                time.sleep(5)
+                continue
+            self.log_event({"kind": "warm", "event": "start", "url": url})
+            self.sync_async(url_override=url, cache_only=True)
+            # wait for it to finish before moving on
+            for _ in range(240):
+                if not self.sync_state["running"]:
+                    break
+                time.sleep(5)
+
     def _queue_sync(self, url):
         def run():
             deadline = time.time() + 900
@@ -179,7 +217,7 @@ class Service:
 
         threading.Thread(target=run, daemon=True).start()
 
-    def sync_async(self, delta=False):
+    def sync_async(self, delta=False, url_override=None, cache_only=False):
         if self.sync_state["running"]:
             return {"started": False, **self.sync_state}
 
@@ -188,8 +226,9 @@ class Service:
             started = time.time()
             self.log_event({"kind": "sync", "event": "start", "delta": delta})
             try:
-                res = self.sync(delta=delta)
-                self.sync_state.update(videos=res.get("videos", 0))
+                res = self.sync(delta=delta, url_override=url_override, cache_only=cache_only)
+                if not cache_only:
+                    self.sync_state.update(videos=res.get("videos", 0))
                 self.log_event({"kind": "sync", "event": "done", "delta": delta,
                                 "videos": res.get("videos"), "name": res.get("name"),
                                 "ms": int((time.time() - started) * 1000)})
@@ -203,8 +242,8 @@ class Service:
         threading.Thread(target=run, daemon=True).start()
         return {"started": True}
 
-    def _sync_inner(self, delta=False):
-        url = os.environ.get("COLLECTION_URL", "").strip()
+    def _sync_inner(self, delta=False, url_override=None, cache_only=False):
+        url = url_override or os.environ.get("COLLECTION_URL", "").strip()
         if not url:
             url = open(COLLECTION_FILE).read().strip()
         if not self.sess:
@@ -354,6 +393,8 @@ class Service:
             "items": list(items.values()),
         }
         self.save_cache(playlist)
+        if cache_only:
+            return {"videos": len(playlist["items"]), "name": playlist["name"], "cache_only": True}
         current = ""
         try:
             current = open(COLLECTION_FILE).read().strip()
@@ -1077,6 +1118,7 @@ def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     print(f"serving {ROOT} on http://127.0.0.1:{port} (chrome cdp {CDP_PORT})")
     SVC.log_event({"kind": "boot", "event": "service_start", "port": port, "pid": os.getpid()})
+    SVC.start_warmer()
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
 

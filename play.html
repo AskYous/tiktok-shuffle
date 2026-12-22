@@ -451,7 +451,16 @@
       video.src = '/v/' + id;
       video.load();
       const p = video.play();
-      if (p && p.catch) p.catch(() => {});
+      if (p && p.catch) p.catch(() => {
+        // iOS refuses unmuted autoplay after a swipe; fall back to muted so it still starts.
+        if (!video.muted) {
+          video.muted = true;
+          muted = true;
+          syncControls();
+          $('sound').classList.add('show');
+          video.play().catch(() => {});
+        }
+      });
     };
 
     if (dir) {

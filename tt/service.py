@@ -222,9 +222,13 @@ class Service:
             return {"started": False, **self.sync_state}
 
         def run():
-            self.sync_state.update(running=True, error=None)
+            try:
+                target = url_override or open(COLLECTION_FILE).read().strip()
+            except Exception:
+                target = url_override or ""
+            self.sync_state.update(running=True, error=None, url=target, cache_only=cache_only)
             started = time.time()
-            self.log_event({"kind": "sync", "event": "start", "delta": delta})
+            self.log_event({"kind": "sync", "event": "start", "delta": delta, "cache_only": cache_only})
             try:
                 res = self.sync(delta=delta, url_override=url_override, cache_only=cache_only)
                 if not cache_only:
@@ -853,7 +857,10 @@ class Handler(SimpleHTTPRequestHandler):
                     active = open(COLLECTION_FILE).read().strip()
                 except Exception:
                     pass
-                if SVC.sync_state.get("running"):
+                st = SVC.sync_state
+                # Only a sync of the collection the user is actually on should block the player;
+                # background cache warming of other collections must not.
+                if st.get("running") and not st.get("cache_only") and (not st.get("url") or st.get("url") == active):
                     data["syncing"] = True
                 data["active"] = active
                 data["outdated"] = bool(active and data.get("collection") != active)

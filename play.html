@@ -339,6 +339,12 @@
     return `${m}:${String(r).padStart(2, '0')}`;
   };
 
+  const fetchT = (url, opts = {}, ms = 12000) => {
+    const c = new AbortController();
+    const t = setTimeout(() => c.abort(), ms);
+    return fetch(url, Object.assign({}, opts, { signal: c.signal })).finally(() => clearTimeout(t));
+  };
+
   const logEvent = (payload) => {
     try {
       fetch('/event?' + new URLSearchParams(payload).toString(), { cache: 'no-store', keepalive: true }).catch(() => {});
@@ -659,7 +665,7 @@
   let collections = [], activeUrl = '';
   async function loadCollections() {
     try {
-      const data = await (await fetch('/collections', { cache: 'no-store' })).json();
+      const data = await (await fetchT('/collections', { cache: 'no-store' }, 8000)).json();
       collections = data.collections || [];
       activeUrl = data.active || '';
       const active = collections.find((c) => c.url === activeUrl);
@@ -699,7 +705,7 @@
 
   async function waitForPlaylist(targetUrl, maxTries = 400) {
     for (let i = 0; i < maxTries; i++) {
-      const pl = await fetch('/playlist.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+      const pl = await fetchT('/playlist.json', { cache: 'no-store' }, 8000).then((r) => r.json()).catch(() => null);
       if (pl && pl.collection === targetUrl && !pl.syncing) return pl;
       await new Promise((r) => setTimeout(r, 1500));
     }
@@ -730,7 +736,7 @@
 
   async function boot() {
     await loadCollections().catch(() => {});
-    let pl = await fetch('/playlist.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+    let pl = await fetchT('/playlist.json', { cache: 'no-store' }, 8000).then((r) => r.json()).catch(() => null);
     const target = (pl && pl.active) || activeUrl;
     const active = collections.find((c) => c.url === target);
     const activeName = active ? active.name : 'collection';
@@ -760,6 +766,15 @@
     loadCollections();
     setTimeout(() => { if ($('sound').classList.contains('show')) $('sound').classList.remove('show'); }, 9000);
   }
+
+  // Coming back from the background can leave a fetch suspended; if the loading screen
+  // is still up, just start over.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if ($('empty').classList.contains('show')) {
+      setTimeout(() => { if ($('empty').classList.contains('show')) boot(); }, 1500);
+    }
+  });
 
   boot();
 })();

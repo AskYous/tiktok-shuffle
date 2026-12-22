@@ -737,7 +737,12 @@
 
     if (pl && (pl.outdated || pl.syncing || !(pl.items || []).length)) {
       showLoading('Loading ' + activeName + '…');
-      if (!pl.syncing) await fetch('/sync', { cache: 'no-store' }).catch(() => {});
+      if (pl.outdated && target) {
+        // uses the cached copy when we have one, so switching back is instant
+        await fetch('/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: target }) }).catch(() => {});
+      } else if (!pl.syncing) {
+        await fetch('/sync', { cache: 'no-store' }).catch(() => {});
+      }
       pl = await waitForPlaylist(target);
     }
     if (!pl) { showLoading('Cannot reach the player service'); return; }

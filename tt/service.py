@@ -33,6 +33,7 @@ PLAYLIST = os.path.join(DATA_DIR, "playlist.json")
 COLLECTION_FILE = os.environ.get("COLLECTION_FILE") or os.path.join(DATA_DIR, "collection.url")
 COLLECTIONS_FILE = os.path.join(DATA_DIR, "collections.json")
 PLAY_LOG = os.path.join(DATA_DIR, "plays.log")
+CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CACHE_LIMIT = 6
 
 
@@ -123,27 +124,62 @@ class Service:
         with self.lock:
             return self._sync_inner(delta=delta)
 
-    def select_collection(self, url):
-        """Remember the choice and make sure a sync for it actually happens.
+    # ---------- per-collection cache ----------
+    def _cache_path(self, url):
+        import hashlib
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        return os.path.join(CACHE_DIR, hashlib.sha1(url.encode()).hexdigest() + ".json")
 
-        If a sync is already running, wait for it and then sync the new collection,
-        instead of silently doing nothing.
-        """
+    def save_cache(self, playlist):
+        try:
+            with open(self._cache_path(playlist["collection"]), "w") as fh:
+                json.dump(playlist, fh)
+        except Exception:
+            pass
+
+    def load_cache(self, url, max_age=6 * 3600):
+        try:
+            with open(self._cache_path(url)) as fh:
+                data = json.load(fh)
+            if data.get("collection") == url and data.get("items") and time.time() - data.get("updated", 0) < max_age:
+                return data
+        except Exception:
+            pass
+        return None
+
+    def select_collection(self, url):
+        """Remember the choice. Switch instantly if we have a recent copy; otherwise sync."""
         with open(COLLECTION_FILE, "w") as fh:
             fh.write(url)
         self.log_event({"kind": "select", "url": url})
+        cached = self.load_cache(url)
+        if cached:
+            # serve the cached playlist right away, refresh quietly in the background
+            with open(PLAYLIST, "w") as fh:
+                json.dump(cached, fh)
+            self.playlist = cached
+            self.log_event({"kind": "select", "url": url, "cached": True, "videos": len(cached["items"])})
+            if time.time() - cached.get("updated", 0) > 1800:
+                self._queue_sync(url)
+            return {"selected": url, "cached": True, "videos": len(cached["items"])}
+        self._queue_sync(url)
+        return {"selected": url, "cached": False}
 
+    def _queue_sync(self, url):
         def run():
             deadline = time.time() + 900
             while self.sync_state["running"] and time.time() < deadline:
                 time.sleep(2)
             try:
+                # only sync if the choice has not changed meanwhile
+                current = open(COLLECTION_FILE).read().strip()
+                if current != url:
+                    return
                 self.sync()
             except Exception as exc:
                 self.sync_state["error"] = str(exc)[:300]
 
         threading.Thread(target=run, daemon=True).start()
-        return {"selected": url}
 
     def sync_async(self, delta=False):
         if self.sync_state["running"]:
@@ -322,6 +358,7 @@ class Service:
         with open(PLAYLIST, "w") as fh:
             json.dump(playlist, fh)
         self.playlist = playlist
+        self.save_cache(playlist)
         self._remember_collection(playlist)
         return {"videos": len(playlist["items"]), "name": playlist["name"]}
 
